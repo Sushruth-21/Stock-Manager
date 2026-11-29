@@ -1,0 +1,666 @@
+<!DOCTYPE html>
+<html lang="kn">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>VegBudget Manager — ತರಕಾರಿ ಬಜೆಟ್ ಮ್ಯಾನೇಜರ್</title>
+    <link href="https://fonts.googleapis.com/css2?family=Noto+Sans+Kannada:wght@300;400;500;600;700;800&family=Inter:wght@300;400;500;600;700;800&display=swap" rel="stylesheet">
+    <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.5.1/css/all.min.css">
+    <script src="https://cdn.sheetjs.com/xlsx-0.20.1/package/dist/xlsx.full.min.js"></script>
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/jspdf/2.5.1/jspdf.umd.min.js"></script>
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/jspdf-autotable/3.8.2/jspdf.plugin.autotable.min.js"></script>
+    <script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.1/dist/chart.umd.min.js"></script>
+    <link rel="stylesheet" href="styles.css">
+</head>
+<body>
+
+<!-- Header -->
+<header class="app-header">
+    <div class="header-inner">
+        <div class="brand">
+            <div class="brand-icon"><i class="fas fa-leaf"></i></div>
+            <div>
+                <h1 data-t="appTitle">ತರಕಾರಿ ಬಜೆಟ್ ಮ್ಯಾನೇಜರ್</h1>
+                <p class="brand-sub" data-t="appSubtitle">ತರಕಾರಿ ಬಜೆಟ್, ಬಿಲ್ಲಿಂಗ್ & ದಾಸ್ತಾನು ವ್ಯವಸ್ಥಾಪಕ</p>
+            </div>
+        </div>
+        <div class="header-actions">
+            <button class="lang-toggle-btn" id="langToggleBtn" onclick="toggleLang()" title="Switch Language / ಭಾಷೆ ಬದಲಿಸಿ">
+                <i class="fas fa-language"></i>
+                <span data-t="langToggle">English</span>
+            </button>
+            <div class="date-badge">
+                <i class="fas fa-calendar-alt"></i>
+                <span id="todayDate"></span>
+            </div>
+        </div>
+    </div>
+</header>
+
+<!-- Tab Navigation -->
+<nav class="tab-nav">
+    <div class="tab-nav-inner">
+        <button class="tab-btn active" data-tab="input">
+            <i class="fas fa-paste"></i> <span data-t="tabInput">ಸಂದೇಶ ಹಾಕಿ</span>
+        </button>
+        <button class="tab-btn" data-tab="results">
+            <i class="fas fa-table-list"></i> <span data-t="tabDaily">ದೈನಿಕ ವಿವರ</span>
+        </button>
+        <button class="tab-btn" data-tab="summary">
+            <i class="fas fa-chart-pie"></i> <span data-t="tabSummary">ಸಾರಾಂಶ & ಲೆಕ್ಕ</span>
+        </button>
+        <button class="tab-btn" data-tab="stock">
+            <i class="fas fa-warehouse"></i> <span data-t="tabStock">ದಾಸ್ತಾನು & ಬಳಕೆ</span>
+        </button>
+        <button class="tab-btn" data-tab="analysis">
+            <i class="fas fa-magnifying-glass-chart"></i> <span data-t="tabAnalysis">ವಸ್ತು ವಿಶ್ಲೇಷಣೆ</span>
+        </button>
+        <button class="tab-btn" data-tab="export">
+            <i class="fas fa-file-export"></i> <span data-t="tabExport">ರಫ್ತು & ಎಕ್ಸೆಲ್ ಸೆಟಪ್</span>
+        </button>
+    </div>
+</nav>
+
+<main class="main-container">
+
+    <!-- ============ INPUT TAB ============ -->
+    <section class="tab-panel active" id="panel-input">
+        <div class="card card-input">
+            <div class="card-head flex-between">
+                <div>
+                    <h2>
+                        <i class="fas fa-message"></i>
+                        <span data-t="inputTitle">ಖರೀದಿ ಸಂದೇಶಗಳನ್ನು ನಮೂದಿಸಿ</span>
+                    </h2>
+                    <p class="sub-text" data-t="inputSub">ಕನ್ನಡ, ಇಂಗ್ಲಿಷ್ ಮತ್ತು ಕಂಗ್ಲಿಷ್ (English ಅಕ್ಷರಗಳಲ್ಲಿ ಕನ್ನಡ) ಬೆಂಬಲಿಸುತ್ತದೆ</p>
+                </div>
+                <div style="display:flex; align-items:center; gap:0.5rem; flex-wrap:wrap;">
+                    <span class="sub-text" style="margin:0; font-weight:600;" data-t="defaultMYLabel">ಡೀಫಾಲ್ಟ್ ತಿಂಗಳು & ವರ್ಷ:</span>
+                    <select id="defaultMonthSelect" class="form-control" style="width:auto; padding:0.35rem 0.6rem; font-size:0.84rem;" onchange="onDefaultMYChange()">
+                        <option value="1">01 - Jan</option>
+                        <option value="2">02 - Feb</option>
+                        <option value="3">03 - Mar</option>
+                        <option value="4">04 - Apr</option>
+                        <option value="5">05 - May</option>
+                        <option value="6">06 - Jun</option>
+                        <option value="7">07 - Jul</option>
+                        <option value="8">08 - Aug</option>
+                        <option value="9">09 - Sep</option>
+                        <option value="10">10 - Oct</option>
+                        <option value="11">11 - Nov</option>
+                        <option value="12">12 - Dec</option>
+                    </select>
+                    <input type="number" id="defaultYearInput" class="form-control" style="width:88px; padding:0.35rem 0.55rem; font-size:0.84rem;" min="2000" max="2100" onchange="onDefaultMYChange()">
+                </div>
+            </div>
+            <div class="input-area">
+                <textarea id="messageInput" rows="14" data-t="inputPlaceholder" placeholder="..."></textarea>
+                <div class="input-actions">
+                    <button class="btn btn-primary btn-lg" onclick="parseAndDisplay(true)">
+                        <i class="fas fa-wand-magic-sparkles"></i> <span data-t="btnParse">ಸ್ವಯಂ ವಿಶ್ಲೇಷಿಸಿ</span>
+                    </button>
+                    <button class="btn btn-outline" onclick="clearInput()">
+                        <i class="fas fa-eraser"></i> <span data-t="btnClear">ತೆರವುಗೊಳಿಸಿ</span>
+                    </button>
+                </div>
+            </div>
+        </div>
+
+        <!-- Parse Status & Cross-Verification Card -->
+        <div class="card" id="parseStatusCard" style="display:none;">
+            <div id="parseStatus"></div>
+        </div>
+
+        <!-- Smart Q&A Assistant -->
+        <div class="card" id="kannadaAssistantCard" style="display:none;">
+            <div class="card-head">
+                <h3>
+                    <i class="fas fa-robot"></i>
+                    <span data-t="assistantTitle">ಕನ್ನಡ / ಇಂಗ್ಲಿಷ್ ಬಜೆಟ್ ಸಹಾಯಕ</span>
+                </h3>
+                <p class="sub-text" data-t="assistantSub">ನೀವು ಕೇಳಿದ ಭಾಷೆಯಲ್ಲಿಯೇ ಉತ್ತರಿಸುತ್ತದೆ</p>
+            </div>
+            <div class="assistant-box">
+                <p class="assistant-prompt" data-t="assistantPrompt">ತ್ವರಿತ ಪ್ರಶ್ನೆ ಒತ್ತಿ ಅಥವಾ ಕೆಳಗೆ ಟೈಪ್ ಮಾಡಿ:</p>
+                <div class="quick-questions">
+                    <button class="chip-btn" onclick="askQuickChip('total')">💰 <span data-t="chipTotal">ಒಟ್ಟು ಖರ್ಚು & ಉಳಿಕೆ?</span></button>
+                    <button class="chip-btn" onclick="askQuickChip('top')">🥬 <span data-t="chipTopVeg">ಹೆಚ್ಚು ಖರ್ಚಾದ ತರಕಾರಿ?</span></button>
+                    <button class="chip-btn" onclick="askQuickChip('brinjal')">🍆 <span data-t="chipBrinjal">ಬದನೆಕಾಯಿ ವಿವರ?</span></button>
+                    <button class="chip-btn" onclick="askQuickChip('chilli')">🌶️ <span data-t="chipChilli">ಮೆಣಸಿನಕಾಯಿ ವಿವರ?</span></button>
+                    <button class="chip-btn" onclick="askQuickChip('maxday')">📅 <span data-t="chipMaxDay">ಗರಿಷ್ಠ ಖರ್ಚಿನ ದಿನ?</span></button>
+                    <button class="chip-btn" onclick="askQuickChip('stock')">🛒 <span data-t="chipStock">ದಾಸ್ತಾನು & ಕೊಳ್ಳಬೇಕಾದ್ದು?</span></button>
+                </div>
+                <div class="qa-input-row">
+                    <input type="text" id="assistantInput" data-t="assistantPlaceholder" placeholder="...">
+                    <button class="btn btn-primary" onclick="handleAssistantQuery()">
+                        <i class="fas fa-paper-plane"></i> <span data-t="btnAsk">ಕೇಳಿ</span>
+                    </button>
+                </div>
+                <div id="assistantResponse" class="assistant-reply" style="display:none;"></div>
+            </div>
+        </div>
+    </section>
+
+    <!-- ============ DAILY DETAILS & EDITOR TAB ============ -->
+    <section class="tab-panel" id="panel-results">
+        <div id="noResults" class="empty-state-box">
+            <i class="fas fa-inbox"></i>
+            <p data-t="noData">ದಯವಿಟ್ಟು ಮೊದಲು ಸಂದೇಶವನ್ನು ನಮೂದಿಸಿ ವಿಶ್ಲೇಷಿಸಿ.</p>
+        </div>
+        <div id="resultsToolbar" class="toolbar-bar" style="display:none;">
+            <div class="toolbar-left">
+                <h2 class="section-heading"><i class="fas fa-table-list"></i> <span data-t="dailyTitle">ದೈನಿಕ ಖರೀದಿ ವಿವರಗಳು & ಸಂಪಾದನೆ</span></h2>
+            </div>
+            <div class="toolbar-actions">
+                <button class="btn btn-warning-soft btn-sm" id="verifyPendingBtn" style="display:none;" onclick="openVerifyModal()">
+                    <i class="fas fa-circle-question"></i> <span id="verifyPendingText"></span>
+                </button>
+                <button class="btn btn-primary btn-sm" onclick="openAddDayModal()">
+                    <i class="fas fa-calendar-plus"></i> <span data-t="btnAddDay">ಹೊಸ ದಿನ ಸೇರಿಸಿ</span>
+                </button>
+                <button class="btn btn-outline btn-sm" onclick="toggleAllDays(true)">
+                    <i class="fas fa-angles-down"></i> <span data-t="btnExpandAll">ಎಲ್ಲಾ ತೆರೆಯಿರಿ</span>
+                </button>
+                <button class="btn btn-outline btn-sm" onclick="toggleAllDays(false)">
+                    <i class="fas fa-angles-up"></i> <span data-t="btnCollapseAll">ಎಲ್ಲಾ ಮುಚ್ಚಿ</span>
+                </button>
+            </div>
+        </div>
+        <div id="resultsContainer"></div>
+    </section>
+
+    <!-- ============ SUMMARY TAB ============ -->
+    <section class="tab-panel" id="panel-summary">
+        <div id="noSummary" class="empty-state-box">
+            <i class="fas fa-chart-simple"></i>
+            <p data-t="noData">ದಯವಿಟ್ಟು ಮೊದಲು ಸಂದೇಶವನ್ನು ನಮೂದಿಸಿ ವಿಶ್ಲೇಷಿಸಿ.</p>
+        </div>
+        <div id="summaryContainer" style="display:none;">
+            <div class="stats-grid">
+                <div class="stat-card c-green">
+                    <div class="stat-icon"><i class="fas fa-indian-rupee-sign"></i></div>
+                    <div class="stat-body">
+                        <span class="stat-val" id="sumGiven">₹0</span>
+                        <span class="stat-label" data-t="totalGiven">ಒಟ್ಟು ಕೊಟ್ಟ ಹಣ</span>
+                    </div>
+                </div>
+                <div class="stat-card c-blue">
+                    <div class="stat-icon"><i class="fas fa-receipt"></i></div>
+                    <div class="stat-body">
+                        <span class="stat-val" id="sumSpent">₹0</span>
+                        <span class="stat-label" data-t="totalSpent">ಒಟ್ಟು ವಸ್ತುಗಳ ಖರ್ಚು</span>
+                    </div>
+                </div>
+                <div class="stat-card c-orange">
+                    <div class="stat-icon"><i class="fas fa-wallet"></i></div>
+                    <div class="stat-body">
+                        <span class="stat-val" id="sumBalance">₹0</span>
+                        <span class="stat-label" data-t="totalBalance">ಒಟ್ಟು ಉಳಿದ ಹಣ</span>
+                    </div>
+                </div>
+                <div class="stat-card c-purple">
+                    <div class="stat-icon"><i class="fas fa-calendar-days"></i></div>
+                    <div class="stat-body">
+                        <span class="stat-val" id="sumDays">0</span>
+                        <span class="stat-label" data-t="totalDays">ಲೆಕ್ಕದ ದಿನಗಳು</span>
+                    </div>
+                </div>
+            </div>
+
+            <div class="card">
+                <div class="card-head">
+                    <h3><i class="fas fa-table"></i> <span data-t="dayWiseSummary">ದಿನವಾರು ಸಾರಾಂಶ & ತಾಳೆ ವಿವರ</span></h3>
+                </div>
+                <div class="table-wrap">
+                    <table class="data-table">
+                        <thead>
+                            <tr>
+                                <th data-t="day">ದಿನ</th>
+                                <th data-t="date">ದಿನಾಂಕ</th>
+                                <th data-t="given">ಕೊಟ್ಟಿದ್ದು</th>
+                                <th data-t="calculatedTotal">ಲೆಕ್ಕದ ಮೊತ್ತ</th>
+                                <th data-t="reportedBill">ಸಂದೇಶದ ಬಿಲ್</th>
+                                <th data-t="colCheck">ತಾಳೆ ಪರಿಶೀಲನೆ</th>
+                                <th data-t="balance">ಉಳಿಕೆ</th>
+                                <th data-t="colItemsCount">ವಸ್ತುಗಳು</th>
+                            </tr>
+                        </thead>
+                        <tbody id="summaryTableBody"></tbody>
+                        <tfoot id="summaryTableFoot"></tfoot>
+                    </table>
+                </div>
+            </div>
+
+            <div class="charts-row">
+                <div class="card">
+                    <h3><i class="fas fa-chart-bar"></i> <span data-t="chartDailySpend">ದಿನವಾರ ಖರ್ಚು ಮತ್ತು ಕೊಟ್ಟ ಹಣ</span></h3>
+                    <div class="chart-box"><canvas id="dailyChart"></canvas></div>
+                </div>
+                <div class="card">
+                    <h3><i class="fas fa-chart-doughnut"></i> <span data-t="chartItemBreakdown">ಪ್ರಮುಖ ತರಕಾರಿಗಳ ವೆಚ್ಚ ಪಾಲು</span></h3>
+                    <div class="chart-box"><canvas id="itemChart"></canvas></div>
+                </div>
+            </div>
+        </div>
+    </section>
+
+    <!-- ============ STOCK & CONSUMPTION TAB ============ -->
+    <section class="tab-panel" id="panel-stock">
+        <div id="stockContainer">
+            <div class="stats-grid">
+                <div class="stat-card c-green">
+                    <div class="stat-icon"><i class="fas fa-boxes-stacked"></i></div>
+                    <div class="stat-body">
+                        <span class="stat-val" id="stockTotalBought">0</span>
+                        <span class="stat-label" data-t="uniqueVegetables">ವಿಶಿಷ್ಟ ತರಕಾರಿಗಳು</span>
+                    </div>
+                </div>
+                <div class="stat-card c-orange">
+                    <div class="stat-icon"><i class="fas fa-utensils"></i></div>
+                    <div class="stat-body">
+                        <span class="stat-val" id="stockTotalConsumed">0</span>
+                        <span class="stat-label" data-t="colConsumedToday">ಇಂದು ಬಳಸಿದ್ದು</span>
+                    </div>
+                </div>
+                <div class="stat-card c-blue">
+                    <div class="stat-icon"><i class="fas fa-box-open"></i></div>
+                    <div class="stat-body">
+                        <span class="stat-val" id="stockRemainingCount">0</span>
+                        <span class="stat-label" data-t="colRemaining">ಉಳಿದ ದಾಸ್ತಾನು</span>
+                    </div>
+                </div>
+                <div class="stat-card c-purple">
+                    <div class="stat-icon"><i class="fas fa-cart-shopping"></i></div>
+                    <div class="stat-body">
+                        <span class="stat-val" id="stockNeedToBuyCost">₹0</span>
+                        <span class="stat-label" data-t="totalRestock">ಒಟ್ಟು ಅಂದಾಜು ಮರು-ಖರೀದಿ ವೆಚ್ಚ</span>
+                    </div>
+                </div>
+            </div>
+
+            <div class="card">
+                <div class="card-head flex-between">
+                    <div>
+                        <h3><i class="fas fa-calculator"></i> <span data-t="stockTitle">ದಾಸ್ತಾನು & ಬಳಕೆ ಟ್ರ್ಯಾಕರ್</span></h3>
+                        <p class="sub-text" data-t="stockNote">...</p>
+                    </div>
+                    <div class="stock-filter-row">
+                        <select id="stockDateFilter" class="form-control" style="width:auto; padding:0.32rem 0.65rem; font-size:0.8rem;" onchange="filterStockDate(this.value)"></select>
+                        <button class="btn btn-sm btn-outline active" onclick="filterStockStatus('all', this)" data-t="filterAll">ಎಲ್ಲವೂ</button>
+                        <button class="btn btn-sm btn-outline" onclick="filterStockStatus('need', this)" data-t="filterNeed">ಕೊಳ್ಳಬೇಕಾದ್ದು</button>
+                        <button class="btn btn-sm btn-outline" onclick="filterStockStatus('ok', this)" data-t="filterOk">ಸಾಕಷ್ಟು ಸ್ಟಾಕ್</button>
+                        <button class="btn btn-sm btn-primary" onclick="openAddStockModal()">
+                            <i class="fas fa-plus"></i> <span data-t="btnAddStock">ದಾಸ್ತಾನು ವಸ್ತು ಸೇರಿಸಿ</span>
+                        </button>
+                    </div>
+                </div>
+                <div class="table-wrap">
+                    <table class="data-table" id="stockTable">
+                        <thead>
+                            <tr>
+                                <th data-t="thSNo">#</th>
+                                <th data-t="colDate">ದಿನಾಂಕ</th>
+                                <th data-t="colVegetable">ತರಕಾರಿ</th>
+                                <th data-t="colTotalBought">ಒಟ್ಟು ಖರೀದಿ</th>
+                                <th data-t="colConsumedToday">ಇಂದು ಬಳಸಿದ್ದು</th>
+                                <th data-t="colRemaining">ಉಳಿದ ದಾಸ್ತಾನು</th>
+                                <th data-t="colMinStock">ಕನಿಷ್ಠ ಅಗತ್ಯ</th>
+                                <th data-t="colNeedToBuy">ಎಷ್ಟು ಕೊಳ್ಳಬೇಕು?</th>
+                                <th data-t="colUnitRate">ಸರಾಸರಿ ದರ</th>
+                                <th data-t="colEstCost">ಖರೀದಿ ವೆಚ್ಚ (₹)</th>
+                                <th data-t="colStockStatus">ಸ್ಥಿತಿ</th>
+                                <th data-t="thActions">ಕ್ರಿಯೆಗಳು</th>
+                            </tr>
+                        </thead>
+                        <tbody id="stockTableBody"></tbody>
+                        <tfoot id="stockTableFoot"></tfoot>
+                    </table>
+                </div>
+            </div>
+        </div>
+    </section>
+
+    <!-- ============ ANALYSIS TAB ============ -->
+    <section class="tab-panel" id="panel-analysis">
+        <div id="noAnalysis" class="empty-state-box">
+            <i class="fas fa-magnifying-glass-chart"></i>
+            <p data-t="noData">ದಯವಿಟ್ಟು ಮೊದಲು ಸಂದೇಶವನ್ನು ನಮೂದಿಸಿ ವಿಶ್ಲೇಷಿಸಿ.</p>
+        </div>
+        <div id="analysisContainer" style="display:none;">
+            <div class="card">
+                <div class="card-head">
+                    <h3><i class="fas fa-ranking-star"></i> <span data-t="analysisTitle">ವಸ್ತು ವಿಶ್ಲೇಷಣೆ</span></h3>
+                </div>
+                <div class="table-wrap">
+                    <table class="data-table">
+                        <thead>
+                            <tr>
+                                <th data-t="thSNo">#</th>
+                                <th data-t="colVegetable">ತರಕಾರಿ</th>
+                                <th data-t="colTotalBought">ಒಟ್ಟು ಪ್ರಮಾಣ</th>
+                                <th data-t="thPrice">ಒಟ್ಟು ಬೆಲೆ (₹)</th>
+                                <th data-t="colUnitRate">ಸರಾಸರಿ ದರ</th>
+                                <th data-t="colTimesBought">ಖರೀದಿಸಿದ ಬಾರಿ</th>
+                                <th data-t="colBudgetShare">% ಖರ್ಚು ಪಾಲು</th>
+                            </tr>
+                        </thead>
+                        <tbody id="analysisTableBody"></tbody>
+                        <tfoot id="analysisTableFoot"></tfoot>
+                    </table>
+                </div>
+            </div>
+        </div>
+    </section>
+
+    <!-- ============ EXPORT & EXCEL CUSTOMIZATION TAB ============ -->
+    <section class="tab-panel" id="panel-export">
+        <div class="card">
+            <div class="card-head">
+                <h3><i class="fas fa-file-export"></i> <span data-t="exportTitle">ರಫ್ತು & ಎಕ್ಸೆಲ್ ಹಾಳೆ ವಿನ್ಯಾಸ</span></h3>
+                <p class="sub-text" data-t="exportDesc">...</p>
+            </div>
+            <div class="export-grid">
+                <div class="export-card" onclick="exportExcel()">
+                    <div class="export-icon xl"><i class="fas fa-file-excel"></i></div>
+                    <h4 data-t="exportExcel">Excel (.xlsx)</h4>
+                    <p data-t="exportExcelDesc">Multi-sheet customizable workbook</p>
+                </div>
+                <div class="export-card" onclick="exportPDF()">
+                    <div class="export-icon pd"><i class="fas fa-file-pdf"></i></div>
+                    <h4 data-t="exportPDF">PDF Report</h4>
+                    <p data-t="exportPDFDesc">Clean printable tabular summary</p>
+                </div>
+                <div class="export-card" onclick="exportTXT()">
+                    <div class="export-icon tx"><i class="fas fa-file-lines"></i></div>
+                    <h4 data-t="exportTxt">Text (.txt)</h4>
+                    <p data-t="exportTxtDesc">Formatted summary for sharing</p>
+                </div>
+            </div>
+        </div>
+
+        <!-- Excel Sheet Customization Card -->
+        <div class="card">
+            <div class="card-head flex-between">
+                <div>
+                    <h3><i class="fas fa-layer-group"></i> <span data-t="sheetConfigTitle">ಎಕ್ಸೆಲ್ ಹಾಳೆಗಳ ಕಸ್ಟಮೈಸೇಶನ್</span></h3>
+                    <p class="sub-text" data-t="sheetConfigHint">...</p>
+                </div>
+                <button class="btn btn-primary btn-sm" onclick="addCustomSheetPrompt()">
+                    <i class="fas fa-plus"></i> <span data-t="btnAddCustomSheet">ಹೊಸ ಕಸ್ಟಮ್ ಹಾಳೆ ಸೇರಿಸಿ</span>
+                </button>
+            </div>
+            <div class="table-wrap">
+                <table class="data-table">
+                    <thead>
+                        <tr>
+                            <th data-t="sheetIncludeLabel">Include</th>
+                            <th data-t="sheetNameLabel">Excel Sheet Tab Name</th>
+                            <th data-t="tabSummary">Section</th>
+                            <th data-t="thActions">Actions</th>
+                        </tr>
+                    </thead>
+                    <tbody id="sheetConfigTableBody"></tbody>
+                </table>
+            </div>
+            <div id="customSheetsSummary" class="custom-sheets-box"></div>
+        </div>
+    </section>
+
+</main>
+
+<!-- ============ ITEM EDIT / ADD MODAL ============ -->
+<div class="modal-backdrop" id="itemModal" style="display:none;">
+    <div class="modal-dialog">
+        <div class="modal-head">
+            <h3 id="itemModalTitle">Edit Item</h3>
+            <button class="modal-close" onclick="closeModal('itemModal')"><i class="fas fa-times"></i></button>
+        </div>
+        <div class="modal-body">
+            <input type="hidden" id="editItemDayIdx">
+            <input type="hidden" id="editItemIdx">
+            <div class="form-grid">
+                <div class="form-group">
+                    <label data-t="editDaySelect">Day</label>
+                    <select id="editItemDaySelect" class="form-control"></select>
+                </div>
+                <div class="form-group">
+                    <label data-t="editName">Item Name (Kannada)</label>
+                    <input type="text" id="editItemName" class="form-control" list="vegPresetList" oninput="onEditVegNameInput(this.value)">
+                    <datalist id="vegPresetList"></datalist>
+                </div>
+                <div class="form-group">
+                    <label data-t="editEnName">English Name</label>
+                    <input type="text" id="editItemEnName" class="form-control">
+                </div>
+                <div class="form-group">
+                    <label data-t="editQty">Quantity</label>
+                    <input type="number" id="editItemQty" class="form-control" step="0.5" min="0.1">
+                </div>
+                <div class="form-group">
+                    <label data-t="editUnit">Unit</label>
+                    <select id="editItemUnit" class="form-control">
+                        <option value="ಬ್ಯಾಗ್">ಬ್ಯಾಗ್ (Bag)</option>
+                        <option value="ಕೆಜಿ">ಕೆಜಿ (Kg)</option>
+                        <option value="ಕಟ್ಟು">ಕಟ್ಟು (Bunch)</option>
+                        <option value="ಗ್ರಾಂ">ಗ್ರಾಂ (Gram)</option>
+                        <option value="ಪೀಸ್">ಪೀಸ್ (Piece)</option>
+                        <option value="ಲೀಟರ್">ಲೀಟರ್ (Litre)</option>
+                    </select>
+                </div>
+                <div class="form-group">
+                    <label data-t="editPrice">Total Price (₹)</label>
+                    <input type="number" id="editItemPrice" class="form-control" step="1" min="0">
+                </div>
+                <div class="form-group full-span">
+                    <label data-t="editSheet">Target Excel Sheet</label>
+                    <select id="editItemSheet" class="form-control"></select>
+                </div>
+            </div>
+        </div>
+        <div class="modal-foot">
+            <button class="btn btn-outline" onclick="closeModal('itemModal')" data-t="btnCancel">Cancel</button>
+            <button class="btn btn-primary" onclick="saveItemModal()">
+                <i class="fas fa-check"></i> <span data-t="btnSave">Save</span>
+            </button>
+        </div>
+    </div>
+</div>
+
+<!-- ============ DAY EDIT / ADD MODAL ============ -->
+<div class="modal-backdrop" id="dayModal" style="display:none;">
+    <div class="modal-dialog">
+        <div class="modal-head">
+            <h3 id="dayModalTitle">Edit Day</h3>
+            <button class="modal-close" onclick="closeModal('dayModal')"><i class="fas fa-times"></i></button>
+        </div>
+        <div class="modal-body">
+            <input type="hidden" id="editDayIdx">
+            <div class="form-grid">
+                <div class="form-group full-span">
+                    <label data-t="editDayName">Day Name</label>
+                    <input type="text" id="editDayName" class="form-control" placeholder="ಸೋಮವಾರ / Monday">
+                </div>
+                <div class="form-group full-span">
+                    <div style="display:grid; grid-template-columns: 1fr 1fr 1fr; gap:0.6rem;">
+                        <div>
+                            <label data-t="editDayDate" style="display:block; margin-bottom:0.25rem; font-size:0.8rem; font-weight:600; color:var(--text-mid);">Day (DD)</label>
+                            <input type="number" id="editDayDate" class="form-control" style="width:100%;" min="1" max="31" placeholder="None">
+                        </div>
+                        <div>
+                            <label data-t="editMonthLabel" style="display:block; margin-bottom:0.25rem; font-size:0.8rem; font-weight:600; color:var(--text-mid);">Month</label>
+                            <select id="editDayMonth" class="form-control" style="width:100%;">
+                                <option value="1">01 - Jan</option>
+                                <option value="2">02 - Feb</option>
+                                <option value="3">03 - Mar</option>
+                                <option value="4">04 - Apr</option>
+                                <option value="5">05 - May</option>
+                                <option value="6">06 - Jun</option>
+                                <option value="7">07 - Jul</option>
+                                <option value="8">08 - Aug</option>
+                                <option value="9">09 - Sep</option>
+                                <option value="10">10 - Oct</option>
+                                <option value="11">11 - Nov</option>
+                                <option value="12">12 - Dec</option>
+                            </select>
+                        </div>
+                        <div>
+                            <label data-t="editYearLabel" style="display:block; margin-bottom:0.25rem; font-size:0.8rem; font-weight:600; color:var(--text-mid);">Year</label>
+                            <input type="number" id="editDayYear" class="form-control" style="width:100%;" min="2000" max="2100">
+                        </div>
+                    </div>
+                </div>
+                <div class="form-group">
+                    <label data-t="editDayGiven">Given Amount (₹)</label>
+                    <input type="number" id="editDayGiven" class="form-control" step="1" min="0">
+                </div>
+                <div class="form-group">
+                    <label data-t="editDayReported">Reported Bill (₹)</label>
+                    <input type="number" id="editDayReported" class="form-control" step="1" min="0">
+                </div>
+                <div class="form-group">
+                    <label data-t="editDayReportedRemaining">Reported Remaining (₹, optional)</label>
+                    <input type="number" id="editDayReportedRemaining" class="form-control" step="1" placeholder="-">
+                </div>
+                <div class="form-group">
+                    <label data-t="editDaySheet">Default Excel Sheet</label>
+                    <select id="editDaySheet" class="form-control"></select>
+                </div>
+                <div class="form-group full-span">
+                    <label data-t="editDayRemark">Remark</label>
+                    <input type="text" id="editDayRemark" class="form-control">
+                </div>
+            </div>
+        </div>
+        <div class="modal-foot">
+            <button class="btn btn-outline" onclick="closeModal('dayModal')" data-t="btnCancel">Cancel</button>
+            <button class="btn btn-primary" onclick="saveDayModal()">
+                <i class="fas fa-check"></i> <span data-t="btnSave">Save</span>
+            </button>
+        </div>
+    </div>
+</div>
+
+<!-- ============ VERIFICATION MODAL ============ -->
+<div class="modal-backdrop" id="verifyModal" style="display:none;">
+    <div class="modal-dialog modal-lg">
+        <div class="modal-head">
+            <h3><i class="fas fa-circle-question"></i> <span data-t="verifyTitle">Verify Uncertain Items</span></h3>
+            <button class="modal-close" onclick="closeModal('verifyModal')"><i class="fas fa-times"></i></button>
+        </div>
+        <div class="modal-body">
+            <p class="sub-text" data-t="verifyDesc">...</p>
+            <div id="verifyProgress" class="verify-progress"></div>
+            <div id="verifyCardBody" class="verify-card-body"></div>
+        </div>
+        <div class="modal-foot verify-foot">
+            <button class="btn btn-outline" onclick="skipAllVerification()">
+                <i class="fas fa-forward-fast"></i> <span data-t="btnSkipAll">Skip All</span>
+            </button>
+            <div class="verify-foot-right">
+                <button class="btn btn-outline" id="verifySkipBtn" onclick="verifyAction('skip')">
+                    <i class="fas fa-forward"></i> <span data-t="btnSkip">Skip</span>
+                </button>
+                <button class="btn btn-warning-soft" id="verifyFixBtn" onclick="verifyAction('fix')">
+                    <i class="fas fa-pen"></i> <span data-t="btnFix">Fix / Edit</span>
+                </button>
+                <button class="btn btn-primary" id="verifyConfirmBtn" onclick="verifyAction('confirm')">
+                    <i class="fas fa-check"></i> <span data-t="btnConfirm">Confirm OK</span>
+                </button>
+            </div>
+        </div>
+    </div>
+</div>
+
+<!-- ============ STOCK EDIT / ADD MODAL ============ -->
+<div class="modal-backdrop" id="stockModal" style="display:none;">
+    <div class="modal-dialog">
+        <div class="modal-head">
+            <h3 id="stockModalTitle">Edit Stock Item</h3>
+            <button class="modal-close" onclick="closeModal('stockModal')"><i class="fas fa-times"></i></button>
+        </div>
+        <div class="modal-body">
+            <input type="hidden" id="editStockKey">
+            <div class="form-grid">
+                <div class="form-group full-span">
+                    <div style="display:grid; grid-template-columns: 1fr 1fr 1fr; gap:0.6rem;">
+                        <div>
+                            <label data-t="stockDateLabel" style="display:block; margin-bottom:0.25rem; font-size:0.8rem; font-weight:600; color:var(--text-mid);">Day (DD)</label>
+                            <input type="number" id="editStockDate" class="form-control" style="width:100%;" min="1" max="31" placeholder="None">
+                        </div>
+                        <div>
+                            <label data-t="editMonthLabel" style="display:block; margin-bottom:0.25rem; font-size:0.8rem; font-weight:600; color:var(--text-mid);">Month</label>
+                            <select id="editStockMonth" class="form-control" style="width:100%;">
+                                <option value="1">01 - Jan</option>
+                                <option value="2">02 - Feb</option>
+                                <option value="3">03 - Mar</option>
+                                <option value="4">04 - Apr</option>
+                                <option value="5">05 - May</option>
+                                <option value="6">06 - Jun</option>
+                                <option value="7">07 - Jul</option>
+                                <option value="8">08 - Aug</option>
+                                <option value="9">09 - Sep</option>
+                                <option value="10">10 - Oct</option>
+                                <option value="11">11 - Nov</option>
+                                <option value="12">12 - Dec</option>
+                            </select>
+                        </div>
+                        <div>
+                            <label data-t="editYearLabel" style="display:block; margin-bottom:0.25rem; font-size:0.8rem; font-weight:600; color:var(--text-mid);">Year</label>
+                            <input type="number" id="editStockYear" class="form-control" style="width:100%;" min="2000" max="2100">
+                        </div>
+                    </div>
+                </div>
+                <div class="form-group">
+                    <label data-t="editName">Item Name (Kannada)</label>
+                    <input type="text" id="editStockName" class="form-control" list="vegPresetList" oninput="onEditStockVegNameInput(this.value)">
+                </div>
+                <div class="form-group">
+                    <label data-t="editEnName">English Name</label>
+                    <input type="text" id="editStockEnName" class="form-control">
+                </div>
+                <div class="form-group">
+                    <label data-t="editUnit">Unit</label>
+                    <select id="editStockUnit" class="form-control">
+                        <option value="ಬ್ಯಾಗ್">ಬ್ಯಾಗ್ (Bag)</option>
+                        <option value="ಕೆಜಿ">ಕೆಜಿ (Kg)</option>
+                        <option value="ಕಟ್ಟು">ಕಟ್ಟು (Bunch)</option>
+                        <option value="ಗ್ರಾಂ">ಗ್ರಾಂ (Gram)</option>
+                        <option value="ಪೀಸ್">ಪೀಸ್ (Piece)</option>
+                        <option value="ಲೀಟರ್">ಲೀಟರ್ (Litre)</option>
+                    </select>
+                </div>
+                <div class="form-group">
+                    <label data-t="colTotalBought">Total Bought</label>
+                    <input type="number" id="editStockBought" class="form-control" step="0.5" min="0">
+                </div>
+                <div class="form-group">
+                    <label data-t="colConsumedToday">Consumed Today</label>
+                    <input type="number" id="editStockConsumed" class="form-control" step="0.5" min="0">
+                </div>
+                <div class="form-group">
+                    <label data-t="colMinStock">Min Stock Level</label>
+                    <input type="number" id="editStockMin" class="form-control" step="0.5" min="0">
+                </div>
+                <div class="form-group">
+                    <label data-t="stockAvgRateLabel">Avg Unit Price (₹)</label>
+                    <input type="number" id="editStockAvgPrice" class="form-control" step="0.5" min="0">
+                </div>
+            </div>
+        </div>
+        <div class="modal-foot">
+            <button class="btn btn-outline" onclick="closeModal('stockModal')" data-t="btnCancel">Cancel</button>
+            <button class="btn btn-primary" onclick="saveStockModal()">
+                <i class="fas fa-check"></i> <span data-t="btnSave">Save</span>
+            </button>
+        </div>
+    </div>
+</div>
+
+<!-- Toast -->
+<div class="toast-box" id="toastBox"></div>
+
+<script src="i18n.js"></script>
+<script src="parser.js"></script>
+<script src="app.js"></script>
+</body>
+</html>

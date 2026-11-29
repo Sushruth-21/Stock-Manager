@@ -1,0 +1,20 @@
+{
+  "appId": "com.vegbudget.manager",
+  "productName": "VegBudget Manager",
+  "directories": { "output": "dist" },
+  "files": [
+    "main.js",
+    "index.html",
+    "styles.css",
+    "app.js",
+    "i18n.js",
+    "parser.js"
+  ],
+  "win": {
+    "target": [{ "target": "portable", "arch": ["x64"] }],
+    "icon": null,
+    "signAndEditExecutable": false
+  },
+  "portable": { "artifactName": "VegBudget-Manager.exe" }
+}
+

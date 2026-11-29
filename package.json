@@ -1,0 +1,16 @@
+{
+  "name": "vegbudget-manager",
+  "version": "1.0.0",
+  "description": "ತರಕಾರಿ ಬಜೆಟ್ & ದಾಸ್ತಾನು ವ್ಯವಸ್ಥಾಪಕ - Vegetarian Budget, Billing & Stock Manager",
+  "main": "main.js",
+  "scripts": {
+    "start": "electron .",
+    "build": "electron-builder --win --config electron-builder.json"
+  },
+  "devDependencies": {
+    "electron": "^28.1.0",
+    "electron-builder": "^24.9.1"
+  },
+  "author": "VegBudget"
+}
+
