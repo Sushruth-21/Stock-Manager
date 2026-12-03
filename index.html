@@ -41,27 +41,46 @@
 <nav class="tab-nav">
     <div class="tab-nav-inner">
         <button class="tab-btn active" data-tab="input">
-            <i class="fas fa-paste"></i> <span data-t="tabInput">ಸಂದೇಶ ಹಾಕಿ</span>
+            <i class="fas fa-paste"></i> <span data-t="tabInput">1. ಸಂದೇಶ ಹಾಕಿ</span>
         </button>
         <button class="tab-btn" data-tab="results">
-            <i class="fas fa-table-list"></i> <span data-t="tabDaily">ದೈನಿಕ ವಿವರ</span>
+            <i class="fas fa-table-list"></i> <span data-t="tabDaily">2. ದೈನಿಕ ವಿವರ</span>
         </button>
         <button class="tab-btn" data-tab="summary">
-            <i class="fas fa-chart-pie"></i> <span data-t="tabSummary">ಸಾರಾಂಶ & ಲೆಕ್ಕ</span>
+            <i class="fas fa-chart-pie"></i> <span data-t="tabSummary">3. ಬಜೆಟ್ & ಕ್ಯಾರಿಓವರ್</span>
+        </button>
+        <button class="tab-btn" data-tab="calendar">
+            <i class="fas fa-calendar-check"></i> <span data-t="tabCalendar">4. ಕ್ಯಾಲೆಂಡರ್ & ಸೇವ್</span>
         </button>
         <button class="tab-btn" data-tab="stock">
-            <i class="fas fa-warehouse"></i> <span data-t="tabStock">ದಾಸ್ತಾನು & ಬಳಕೆ</span>
+            <i class="fas fa-warehouse"></i> <span data-t="tabStock">5. ದಾಸ್ತಾನು ಟ್ರ್ಯಾಕರ್</span>
         </button>
         <button class="tab-btn" data-tab="analysis">
-            <i class="fas fa-magnifying-glass-chart"></i> <span data-t="tabAnalysis">ವಸ್ತು ವಿಶ್ಲೇಷಣೆ</span>
+            <i class="fas fa-magnifying-glass-chart"></i> <span data-t="tabAnalysis">6. ವಸ್ತು ವಿಶ್ಲೇಷಣೆ</span>
         </button>
         <button class="tab-btn" data-tab="export">
-            <i class="fas fa-file-export"></i> <span data-t="tabExport">ರಫ್ತು & ಎಕ್ಸೆಲ್ ಸೆಟಪ್</span>
+            <i class="fas fa-file-export"></i> <span data-t="tabExport">7. ರಫ್ತು</span>
         </button>
     </div>
 </nav>
 
 <main class="main-container">
+
+    <!-- Active Saved Record Banner (shown when editing a loaded saved record) -->
+    <div id="activeRecordBanner" class="active-record-banner" style="display:none;">
+        <div class="active-record-info">
+            <i class="fas fa-folder-open"></i>
+            <span id="activeRecordText"></span>
+        </div>
+        <div class="active-record-actions">
+            <button class="btn btn-primary btn-sm" onclick="updateActiveSavedRecord()">
+                <i class="fas fa-floppy-disk"></i> <span data-t="btnUpdateSaved">ಈ ದಾಖಲೆಯನ್ನು ಅಪ್‌ಡೇಟ್ ಮಾಡಿ</span>
+            </button>
+            <button class="btn btn-outline btn-sm" onclick="detachActiveRecord()">
+                <i class="fas fa-plus"></i> <span data-t="btnNewSession">ಹೊಸದಾಗಿ ಪ್ರಾರಂಭಿಸಿ</span>
+            </button>
+        </div>
+    </div>
 
     <!-- ============ INPUT TAB ============ -->
     <section class="tab-panel active" id="panel-input">
@@ -158,18 +177,27 @@
                 <button class="btn btn-primary btn-sm" onclick="openAddDayModal()">
                     <i class="fas fa-calendar-plus"></i> <span data-t="btnAddDay">ಹೊಸ ದಿನ ಸೇರಿಸಿ</span>
                 </button>
+                <button class="btn btn-outline btn-sm" onclick="sortParsedDaysByDate()">
+                    <i class="fas fa-arrow-down-1-9"></i> <span data-t="btnSortByDate">ದಿನಾಂಕದ ಪ್ರಕಾರ ಜೋಡಿಸಿ</span>
+                </button>
+                <button class="btn btn-outline btn-sm" id="toggleAdvancedColsBtn" onclick="toggleAdvancedDailyCols()">
+                    <i class="fas fa-sliders"></i> <span data-t="btnShowAdvanced">ಎಕ್ಸೆಲ್ ಹಾಳೆ ಕಾಲಮ್</span>
+                </button>
                 <button class="btn btn-outline btn-sm" onclick="toggleAllDays(true)">
                     <i class="fas fa-angles-down"></i> <span data-t="btnExpandAll">ಎಲ್ಲಾ ತೆರೆಯಿರಿ</span>
                 </button>
                 <button class="btn btn-outline btn-sm" onclick="toggleAllDays(false)">
                     <i class="fas fa-angles-up"></i> <span data-t="btnCollapseAll">ಎಲ್ಲಾ ಮುಚ್ಚಿ</span>
                 </button>
+                <button class="btn btn-primary btn-sm" onclick="goToSaveCalendar()">
+                    <i class="fas fa-floppy-disk"></i> <span data-t="btnSaveToCalendar">ಕ್ಯಾಲೆಂಡರ್‌ನಲ್ಲಿ ಸೇವ್ ಮಾಡಿ</span>
+                </button>
             </div>
         </div>
         <div id="resultsContainer"></div>
     </section>
 
-    <!-- ============ SUMMARY TAB ============ -->
+    <!-- ============ BUDGET & CARRYOVER TAB ============ -->
     <section class="tab-panel" id="panel-summary">
         <div id="noSummary" class="empty-state-box">
             <i class="fas fa-chart-simple"></i>
@@ -208,8 +236,15 @@
             </div>
 
             <div class="card">
-                <div class="card-head">
-                    <h3><i class="fas fa-table"></i> <span data-t="dayWiseSummary">ದಿನವಾರು ಸಾರಾಂಶ & ತಾಳೆ ವಿವರ</span></h3>
+                <div class="card-head flex-between">
+                    <div>
+                        <h3><i class="fas fa-table"></i> <span data-t="dayWiseSummary">ದಿನವಾರು ಸಾರಾಂಶ & ತಾಳೆ ವಿವರ</span></h3>
+                        <p class="sub-text" data-t="carryoverToggleHint">...</p>
+                    </div>
+                    <label class="carryover-switch">
+                        <input type="checkbox" id="carryoverToggle" checked onchange="onCarryoverToggle(this.checked)">
+                        <span data-t="carryoverToggleLabel">Carry remaining budget to next day</span>
+                    </label>
                 </div>
                 <div class="table-wrap">
                     <table class="data-table">
@@ -217,12 +252,13 @@
                             <tr>
                                 <th data-t="day">ದಿನ</th>
                                 <th data-t="date">ದಿನಾಂಕ</th>
+                                <th data-t="colCarryoverIn">ಹಿಂದಿನ ಉಳಿಕೆ</th>
                                 <th data-t="given">ಕೊಟ್ಟಿದ್ದು</th>
-                                <th data-t="calculatedTotal">ಲೆಕ್ಕದ ಮೊತ್ತ</th>
-                                <th data-t="reportedBill">ಸಂದೇಶದ ಬಿಲ್</th>
+                                <th data-t="colAvailableBudget">ಒಟ್ಟು ಲಭ್ಯ ಬಜೆಟ್</th>
+                                <th data-t="spent">ಖರ್ಚು</th>
+                                <th data-t="colDayNet">ದಿನದ ವ್ಯತ್ಯಾಸ</th>
+                                <th data-t="colCarryoverOut">ಅಂತಿಮ / ಮುಂದಕ್ಕೆ</th>
                                 <th data-t="colCheck">ತಾಳೆ ಪರಿಶೀಲನೆ</th>
-                                <th data-t="balance">ಉಳಿಕೆ</th>
-                                <th data-t="colItemsCount">ವಸ್ತುಗಳು</th>
                             </tr>
                         </thead>
                         <tbody id="summaryTableBody"></tbody>
@@ -242,6 +278,261 @@
                 </div>
             </div>
         </div>
+    </section>
+
+    <!-- ============ CALENDAR & SAVED HISTORY TAB ============ -->
+    <section class="tab-panel" id="panel-calendar">
+
+        <!-- Section 1: Save Current Budget to Local Folder & Calendar -->
+        <div class="card card-input">
+            <div class="card-head flex-between">
+                <div>
+                    <h3><i class="fas fa-floppy-disk"></i> <span data-t="calSectionSaveTitle">ಕ್ಯಾಲೆಂಡರ್ ದಿನಾಂಕದಲ್ಲಿ ಬಜೆಟ್ ಸೇವ್ ಮಾಡಿ</span></h3>
+                    <p class="sub-text" data-t="calSectionSaveSub">...</p>
+                </div>
+                <div style="display:flex; gap:0.5rem; flex-wrap:wrap;">
+                    <button class="btn btn-outline btn-sm" onclick="exportSavedBackupJSON()">
+                        <i class="fas fa-download"></i> <span data-t="btnExportBackup">Backup File (.json)</span>
+                    </button>
+                    <button class="btn btn-outline btn-sm" onclick="document.getElementById('importBackupInput').click()">
+                        <i class="fas fa-folder-open"></i> <span data-t="btnImportBackup">Open File (.json)</span>
+                    </button>
+                    <input type="file" id="importBackupInput" accept=".json" style="display:none;" onchange="importSavedBackupJSON(this)">
+                </div>
+            </div>
+
+            <!-- Local Save Folder Bar -->
+            <div class="local-folder-bar">
+                <div class="local-folder-info">
+                    <div class="local-folder-title">
+                        <i class="fas fa-hard-drive"></i>
+                        <strong data-t="localFolderLabel">Local Save & Backup Folder</strong>
+                    </div>
+                    <div class="local-folder-path" id="localSaveFolderPath">save/</div>
+                    <div class="sub-text" id="localSaveFolderHint" data-t="localFolderHint" style="margin:0;">...</div>
+                </div>
+                <div class="local-folder-actions" id="desktopFolderActions">
+                    <button class="btn btn-sm btn-outline" onclick="chooseLocalSaveFolder()">
+                        <i class="fas fa-folder-tree"></i> <span data-t="btnChangeFolder">Change Folder</span>
+                    </button>
+                    <button class="btn btn-sm btn-outline" id="btnResetSaveFolder" style="display:none;" onclick="resetLocalSaveFolder()">
+                        <i class="fas fa-rotate-left"></i> <span data-t="btnResetFolder">Default (save)</span>
+                    </button>
+                    <button class="btn btn-sm btn-outline" onclick="openLocalSaveFolder()">
+                        <i class="fas fa-arrow-up-right-from-square"></i> <span data-t="btnOpenFolder">Open Folder</span>
+                    </button>
+                </div>
+            </div>
+
+            <div class="save-form-grid">
+                <div class="form-group">
+                    <label data-t="saveRecordNameLabel">Saved Name</label>
+                    <input type="text" id="saveRecordName" class="form-control" data-t="saveRecordNamePlaceholder" placeholder="...">
+                </div>
+                <div class="form-group">
+                    <label data-t="saveRecordDateLabel">Calendar Date</label>
+                    <input type="date" id="saveRecordDate" class="form-control">
+                </div>
+                <div class="form-group">
+                    <label data-t="saveRecordScopeLabel">What to Save</label>
+                    <select id="saveRecordScope" class="form-control"></select>
+                </div>
+                <div class="form-group">
+                    <label data-t="saveRecordNotesLabel">Note (optional)</label>
+                    <input type="text" id="saveRecordNotes" class="form-control" data-t="saveRecordNotesPlaceholder" placeholder="...">
+                </div>
+            </div>
+            <div class="input-actions" style="margin-top:0.9rem;">
+                <button class="btn btn-primary" onclick="saveCurrentToCalendar(false)">
+                    <i class="fas fa-floppy-disk"></i> <span data-t="btnSaveRecord">Save to Calendar</span>
+                </button>
+                <button class="btn btn-warning-soft" id="btnUpdateLoadedInCal" style="display:none;" onclick="saveCurrentToCalendar(true)">
+                    <i class="fas fa-rotate"></i> <span data-t="btnUpdateLoadedRecord">Update Loaded File</span>
+                </button>
+            </div>
+        </div>
+
+        <!-- Section 2: Interactive Monthly Calendar Grid -->
+        <div class="card">
+            <div class="card-head flex-between">
+                <div>
+                    <h3><i class="fas fa-calendar-days"></i> <span data-t="calSectionGridTitle">Calendar View</span></h3>
+                    <p class="sub-text" data-t="calSectionGridSub">...</p>
+                </div>
+                <div class="cal-nav-bar">
+                    <button class="btn btn-sm btn-outline" onclick="shiftCalendarMonth(-1)">
+                        <i class="fas fa-chevron-left"></i> <span data-t="btnPrevMonth">Prev</span>
+                    </button>
+                    <strong id="calMonthTitle" class="cal-month-title"></strong>
+                    <button class="btn btn-sm btn-outline" onclick="shiftCalendarMonth(1)">
+                        <span data-t="btnNextMonth">Next</span> <i class="fas fa-chevron-right"></i>
+                    </button>
+                    <button class="btn btn-sm btn-outline" onclick="jumpCalendarToday()" data-t="btnTodayMonth">Today</button>
+                </div>
+            </div>
+            <div id="calendarGrid" class="calendar-grid"></div>
+
+            <!-- Selected Date Inspector: immediately inspect Transactions, Stocks & Expenditure for clicked date -->
+            <div id="calendarDayInspector" class="cal-inspector"></div>
+        </div>
+
+        <!-- Section 3: Final Budgets (Day / Week / Month) & Saved History -->
+        <div class="card">
+            <div class="card-head flex-between">
+                <div>
+                    <h3><i class="fas fa-clock-rotate-left"></i> <span data-t="calSectionHistoryTitle">Saved History & Final Budgets</span></h3>
+                </div>
+                <div style="display:flex; gap:0.5rem; align-items:center; flex-wrap:wrap;">
+                    <span id="calDateFilterBadge" class="tag-badge" style="display:none; background:var(--blue-light); color:var(--blue);"></span>
+                    <button class="btn btn-sm btn-outline" id="btnShowAllDates" style="display:none;" onclick="clearCalendarDateFilter()" data-t="btnShowAllDates">Show All Dates</button>
+                </div>
+            </div>
+
+            <!-- Final Budget Overview Cards (Day / Week / Month from Saved History) -->
+            <div class="stats-grid" style="margin-bottom:1.1rem;">
+                <div class="stat-card c-green">
+                    <div class="stat-icon"><i class="fas fa-calendar-day"></i></div>
+                    <div class="stat-body">
+                        <span class="stat-val" id="histDayFinalVal">₹0</span>
+                        <span class="stat-label" data-t="dayFinalLabel">Latest Day Final Budget</span>
+                        <span class="sub-text" id="histDayFinalSub"></span>
+                    </div>
+                </div>
+                <div class="stat-card c-blue">
+                    <div class="stat-icon"><i class="fas fa-calendar-week"></i></div>
+                    <div class="stat-body">
+                        <span class="stat-val" id="histWeekFinalVal">₹0</span>
+                        <span class="stat-label" data-t="weekFinalLabel">Latest Week Final Budget</span>
+                        <span class="sub-text" id="histWeekFinalSub"></span>
+                    </div>
+                </div>
+                <div class="stat-card c-purple">
+                    <div class="stat-icon"><i class="fas fa-calendar"></i></div>
+                    <div class="stat-body">
+                        <span class="stat-val" id="histMonthFinalVal">₹0</span>
+                        <span class="stat-label" data-t="monthFinalLabel">Latest Month Final Budget</span>
+                        <span class="sub-text" id="histMonthFinalSub"></span>
+                    </div>
+                </div>
+            </div>
+
+            <!-- Sub-view Switcher (only one clean table shown at a time!) -->
+            <div class="subtab-bar flex-between" style="flex-wrap:wrap; gap:0.5rem;">
+                <div style="display:flex; gap:0.4rem; flex-wrap:wrap;">
+                    <button class="subtab-btn active" id="histSubBtn-daily" onclick="switchHistoryView('daily')">
+                        <i class="fas fa-folder-open"></i> <span data-t="calTabSavedList">Saved Files (Daily)</span>
+                    </button>
+                    <button class="subtab-btn" id="histSubBtn-weekly" onclick="switchHistoryView('weekly')">
+                        <i class="fas fa-calendar-week"></i> <span data-t="calTabWeekly">Weekly Final Budget</span>
+                    </button>
+                    <button class="subtab-btn" id="histSubBtn-monthly" onclick="switchHistoryView('monthly')">
+                        <i class="fas fa-calendar"></i> <span data-t="calTabMonthly">Monthly Final Budget</span>
+                    </button>
+                    <button class="subtab-btn" id="histSubBtn-overall" onclick="switchHistoryView('overall')">
+                        <i class="fas fa-layer-group"></i> <span data-t="calTabOverallSaved">Saved Overall Summaries</span>
+                    </button>
+                </div>
+                <div id="historySelectionActions" style="display:flex; gap:0.4rem; align-items:center;">
+                    <button class="btn btn-xs btn-outline" onclick="selectAllInActiveHistory(true)">
+                        <i class="fas fa-check-double"></i> <span data-t="btnSelectAll">Select All</span>
+                    </button>
+                    <button class="btn btn-xs btn-outline" onclick="selectAllInActiveHistory(false)">
+                        <i class="fas fa-xmark"></i> <span data-t="btnDeselectAll">Deselect All</span>
+                    </button>
+                </div>
+            </div>
+
+            <div id="histView-daily" class="table-wrap">
+                <table class="data-table">
+                    <thead>
+                        <tr>
+                            <th style="width:36px;"><input type="checkbox" id="chkAllDaily" onchange="selectAllInActiveHistory(this.checked)"></th>
+                            <th data-t="colSavedDate">Date</th>
+                            <th data-t="colSavedName">Saved Name</th>
+                            <th data-t="colSavedItems">Days / Items</th>
+                            <th data-t="colCarryoverIn">Prev. Carryover</th>
+                            <th data-t="given">Given</th>
+                            <th data-t="colAvailableBudget">Available</th>
+                            <th data-t="spent">Spent</th>
+                            <th data-t="colCarryoverOut">Final Budget</th>
+                            <th data-t="thActions">Actions</th>
+                        </tr>
+                    </thead>
+                    <tbody id="savedDailyTableBody"></tbody>
+                </table>
+            </div>
+
+            <div id="histView-weekly" class="table-wrap" style="display:none;">
+                <table class="data-table">
+                    <thead>
+                        <tr>
+                            <th style="width:36px;"><input type="checkbox" id="chkAllWeekly" onchange="selectAllInActiveHistory(this.checked)"></th>
+                            <th data-t="colWeekRange">Week (Mon - Sun)</th>
+                            <th data-t="colSavedDaysCount">Saved Records</th>
+                            <th data-t="colCarryoverIn">Opening Carryover</th>
+                            <th data-t="given">Given</th>
+                            <th data-t="colAvailableBudget">Available</th>
+                            <th data-t="spent">Spent</th>
+                            <th data-t="colDayNet">Week Net</th>
+                            <th data-t="colCarryoverOut">Final Week Budget</th>
+                        </tr>
+                    </thead>
+                    <tbody id="savedWeeklyTableBody"></tbody>
+                </table>
+            </div>
+
+            <div id="histView-monthly" class="table-wrap" style="display:none;">
+                <table class="data-table">
+                    <thead>
+                        <tr>
+                            <th style="width:36px;"><input type="checkbox" id="chkAllMonthly" onchange="selectAllInActiveHistory(this.checked)"></th>
+                            <th data-t="colMonthName">Month</th>
+                            <th data-t="colSavedDaysCount">Saved Records</th>
+                            <th data-t="colCarryoverIn">Opening Carryover</th>
+                            <th data-t="given">Given</th>
+                            <th data-t="colAvailableBudget">Available</th>
+                            <th data-t="spent">Spent</th>
+                            <th data-t="colDayNet">Month Net</th>
+                            <th data-t="colCarryoverOut">Final Month Budget</th>
+                        </tr>
+                    </thead>
+                    <tbody id="savedMonthlyTableBody"></tbody>
+                </table>
+            </div>
+
+            <div id="histView-overall" class="table-wrap" style="display:none;">
+                <table class="data-table">
+                    <thead>
+                        <tr>
+                            <th data-t="colSavedName">Saved Name</th>
+                            <th data-t="colPeriodType">Type</th>
+                            <th data-t="colDateRange">Date Range</th>
+                            <th data-t="colSavedItems">Records / Items</th>
+                            <th data-t="colCarryoverIn">Opening Carryover</th>
+                            <th data-t="given">Given</th>
+                            <th data-t="colAvailableBudget">Available</th>
+                            <th data-t="spent">Spent</th>
+                            <th data-t="colCarryoverOut">Final Budget</th>
+                            <th data-t="thActions">Actions</th>
+                        </tr>
+                    </thead>
+                    <tbody id="savedOverallTableBody"></tbody>
+                </table>
+            </div>
+        </div>
+
+        <!-- Section 4: Overall Calculate & Save (Selected Days / Weeks / Months) -->
+        <div class="card" id="overallCalcCard">
+            <div class="card-head flex-between">
+                <div>
+                    <h3><i class="fas fa-calculator"></i> <span data-t="overallCalcTitle">Overall Calculated Summary</span></h3>
+                    <p class="sub-text" data-t="overallCalcSub">...</p>
+                </div>
+                <span class="tag-badge" id="overallSelectedBadge" style="background:var(--primary-light); color:var(--primary-dark);"></span>
+            </div>
+            <div id="overallCalcBody"></div>
+        </div>
+
     </section>
 
     <!-- ============ STOCK & CONSUMPTION TAB ============ -->
@@ -652,6 +943,53 @@
             <button class="btn btn-primary" onclick="saveStockModal()">
                 <i class="fas fa-check"></i> <span data-t="btnSave">Save</span>
             </button>
+        </div>
+    </div>
+</div>
+
+<!-- ============ EDIT SAVED RECORD META MODAL ============ -->
+<div class="modal-backdrop" id="editSavedModal" style="display:none;">
+    <div class="modal-dialog">
+        <div class="modal-head">
+            <h3><i class="fas fa-pen-to-square"></i> <span data-t="editSavedModalTitle">Edit Saved Record Info</span></h3>
+            <button class="modal-close" onclick="closeModal('editSavedModal')"><i class="fas fa-times"></i></button>
+        </div>
+        <div class="modal-body">
+            <input type="hidden" id="editSavedId">
+            <div class="form-grid">
+                <div class="form-group full-span">
+                    <label data-t="saveRecordNameLabel">Saved Name</label>
+                    <input type="text" id="editSavedName" class="form-control">
+                </div>
+                <div class="form-group full-span">
+                    <label data-t="saveRecordDateLabel">Calendar Date</label>
+                    <input type="date" id="editSavedDate" class="form-control">
+                </div>
+                <div class="form-group full-span">
+                    <label data-t="saveRecordNotesLabel">Note (optional)</label>
+                    <input type="text" id="editSavedNotes" class="form-control">
+                </div>
+            </div>
+        </div>
+        <div class="modal-foot">
+            <button class="btn btn-outline" onclick="closeModal('editSavedModal')" data-t="btnCancel">Cancel</button>
+            <button class="btn btn-primary" onclick="saveEditedRecordMeta()">
+                <i class="fas fa-check"></i> <span data-t="btnSave">Save</span>
+            </button>
+        </div>
+    </div>
+</div>
+
+<!-- ============ OVERALL SUMMARY DETAIL MODAL ============ -->
+<div class="modal-backdrop" id="overallDetailModal" style="display:none;">
+    <div class="modal-dialog modal-lg">
+        <div class="modal-head">
+            <h3><i class="fas fa-layer-group"></i> <span id="overallDetailTitle" data-t="overallDetailModalTitle">Saved Overall Summary Details</span></h3>
+            <button class="modal-close" onclick="closeModal('overallDetailModal')"><i class="fas fa-times"></i></button>
+        </div>
+        <div class="modal-body" id="overallDetailBody"></div>
+        <div class="modal-foot">
+            <button class="btn btn-outline" onclick="closeModal('overallDetailModal')" data-t="close">Close</button>
         </div>
     </div>
 </div>

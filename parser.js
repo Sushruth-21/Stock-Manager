@@ -815,3 +815,325 @@ function calculateAggregations(days, existingStockData = {}, deletedStockKeys = 
   };
 }
 
+// ==================== CARRYOVER, SORTING & SAVED HISTORY ROLLUPS ====================
+
+function displayDateToISO(dateStr) {
+  if (!dateStr || String(dateStr).trim().toLowerCase() === 'none') return '';
+  const p = parseDateParts(dateStr);
+  if (!p.day) return '';
+  return `${p.year}-${pad2(p.month)}-${pad2(parseInt(p.day, 10) || 1)}`;
+}
+
+function isoToDisplayDate(isoStr) {
+  if (!isoStr) return '';
+  const parts = String(isoStr).trim().split('-');
+  if (parts.length !== 3) return isoStr;
+  return `${pad2(parseInt(parts[2], 10) || 1)}-${pad2(parseInt(parts[1], 10) || 1)}-${parts[0]}`;
+}
+
+function getTodayISO() {
+  const now = new Date();
+  return `${now.getFullYear()}-${pad2(now.getMonth() + 1)}-${pad2(now.getDate())}`;
+}
+
+function sortDaysByDate(days) {
+  return [...days].sort((a, b) => {
+    const ia = displayDateToISO(a.date);
+    const ib = displayDateToISO(b.date);
+    if (!ia && !ib) return 0;
+    if (!ia) return 1;
+    if (!ib) return -1;
+    return ia.localeCompare(ib);
+  });
+}
+
+/**
+ * Compute daily carryover series across days array.
+ * Each day gets openingCarryover, availableBudget, dayNet, and closingBalance.
+ */
+function calculateCarryoverSeries(days, carryoverEnabled = true, initialOpening = 0) {
+  let running = carryoverEnabled ? (parseFloat(initialOpening) || 0) : 0;
+  return days.map(day => {
+    finalizeDay(day);
+    const opening = carryoverEnabled ? Math.round(running * 100) / 100 : 0;
+    const given = parseFloat(day.givenAmount) || 0;
+    const spent = parseFloat(day.calculatedSpent) || 0;
+    const dayNet = Math.round((given - spent) * 100) / 100;
+    const available = Math.round((opening + given) * 100) / 100;
+    const closing = Math.round((available - spent) * 100) / 100;
+
+    day.openingCarryover = opening;
+    day.availableBudget = available;
+    day.dayNet = dayNet;
+    day.closingBalance = closing;
+
+    if (carryoverEnabled) {
+      running = closing;
+    }
+    return day;
+  });
+}
+
+function getWeekStartISO(isoDate) {
+  const [y, m, d] = isoDate.split('-').map(n => parseInt(n, 10));
+  const dt = new Date(y, m - 1, d);
+  const dow = dt.getDay(); // 0=Sun..6=Sat
+  const diffToMonday = dow === 0 ? -6 : (1 - dow);
+  dt.setDate(dt.getDate() + diffToMonday);
+  return `${dt.getFullYear()}-${pad2(dt.getMonth() + 1)}-${pad2(dt.getDate())}`;
+}
+
+function addDaysToISO(isoDate, offset) {
+  const [y, m, d] = isoDate.split('-').map(n => parseInt(n, 10));
+  const dt = new Date(y, m - 1, d);
+  dt.setDate(dt.getDate() + offset);
+  return `${dt.getFullYear()}-${pad2(dt.getMonth() + 1)}-${pad2(dt.getDate())}`;
+}
+
+/**
+ * Compute Day, Week, and Month Final Budgets across all Saved Calendar Records.
+ */
+function computeHistoryRollups(savedRecords, carryoverEnabled = true) {
+  const sorted = [...(savedRecords || [])].sort((a, b) => {
+    const da = a.date || '9999-99-99';
+    const db = b.date || '9999-99-99';
+    if (da !== db) return da.localeCompare(db);
+    return (a.createdAt || '').localeCompare(b.createdAt || '');
+  });
+
+  let runningCarry = 0;
+  const dailyRecords = sorted.map(rec => {
+    const opening = carryoverEnabled ? Math.round(runningCarry * 100) / 100 : 0;
+    const given = parseFloat(rec.totals?.given) || 0;
+    const spent = parseFloat(rec.totals?.spent) || 0;
+    const dayNet = Math.round((given - spent) * 100) / 100;
+    const available = Math.round((opening + given) * 100) / 100;
+    const finalBudget = Math.round((available - spent) * 100) / 100;
+    if (carryoverEnabled) runningCarry = finalBudget;
+
+    return {
+      ...rec,
+      openingCarryover: opening,
+      availableBudget: available,
+      dayNet,
+      finalBudget
+    };
+  });
+
+  // Group into Weekly Final Budgets (Mon-Sun)
+  const weeksMap = {};
+  dailyRecords.forEach(r => {
+    const iso = r.date || getTodayISO();
+    const weekStart = getWeekStartISO(iso);
+    const weekEnd = addDaysToISO(weekStart, 6);
+    if (!weeksMap[weekStart]) {
+      weeksMap[weekStart] = {
+        weekKey: weekStart,
+        label: `${isoToDisplayDate(weekStart)} -> ${isoToDisplayDate(weekEnd)}`,
+        count: 0,
+        recordIds: [],
+        openingCarryover: r.openingCarryover,
+        given: 0,
+        spent: 0,
+        dayNet: 0,
+        availableBudget: 0,
+        finalBudget: 0
+      };
+    }
+    const w = weeksMap[weekStart];
+    w.count += 1;
+    w.recordIds.push(r.id);
+    w.given = Math.round((w.given + (parseFloat(r.totals?.given) || 0)) * 100) / 100;
+    w.spent = Math.round((w.spent + (parseFloat(r.totals?.spent) || 0)) * 100) / 100;
+    w.dayNet = Math.round((w.given - w.spent) * 100) / 100;
+    w.availableBudget = Math.round((w.openingCarryover + w.given) * 100) / 100;
+    w.finalBudget = carryoverEnabled
+      ? r.finalBudget
+      : w.dayNet;
+  });
+
+  // Group into Monthly Final Budgets (YYYY-MM)
+  const monthsMap = {};
+  const monthNames = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+  dailyRecords.forEach(r => {
+    const iso = r.date || getTodayISO();
+    const ym = iso.slice(0, 7);
+    const [yr, mo] = ym.split('-');
+    if (!monthsMap[ym]) {
+      monthsMap[ym] = {
+        monthKey: ym,
+        label: `${monthNames[(parseInt(mo, 10) || 1) - 1]} ${yr}`,
+        count: 0,
+        recordIds: [],
+        openingCarryover: r.openingCarryover,
+        given: 0,
+        spent: 0,
+        dayNet: 0,
+        availableBudget: 0,
+        finalBudget: 0
+      };
+    }
+    const m = monthsMap[ym];
+    m.count += 1;
+    m.recordIds.push(r.id);
+    m.given = Math.round((m.given + (parseFloat(r.totals?.given) || 0)) * 100) / 100;
+    m.spent = Math.round((m.spent + (parseFloat(r.totals?.spent) || 0)) * 100) / 100;
+    m.dayNet = Math.round((m.given - m.spent) * 100) / 100;
+    m.availableBudget = Math.round((m.openingCarryover + m.given) * 100) / 100;
+    m.finalBudget = carryoverEnabled
+      ? r.finalBudget
+      : m.dayNet;
+  });
+
+  return {
+    dailyRecords,
+    weeklyRollups: Object.values(weeksMap),
+    monthlyRollups: Object.values(monthsMap)
+  };
+}
+
+/**
+ * Determine the opening carryover balance from saved calendar history for the current session.
+ */
+function getInitialCarryoverFromHistory(savedRecords, days, activeSavedId = null, carryoverEnabled = true) {
+  if (!carryoverEnabled || !Array.isArray(savedRecords) || savedRecords.length === 0) return 0;
+  const rollups = computeHistoryRollups(savedRecords, true);
+  if (activeSavedId) {
+    const match = rollups.dailyRecords.find(r => r.id === activeSavedId);
+    if (match) return match.openingCarryover || 0;
+  }
+  const isoDates = (days || [])
+    .map(d => displayDateToISO(d.date))
+    .filter(Boolean)
+    .sort();
+  if (isoDates.length === 0) return 0;
+  const firstIso = isoDates[0];
+  let prevBal = 0;
+  for (const r of rollups.dailyRecords) {
+    if (r.date && r.date < firstIso) {
+      prevBal = r.finalBudget || 0;
+    }
+  }
+  return Math.round(prevBal * 100) / 100;
+}
+
+/**
+ * Compute overall aggregated budget, items, and stock summary across selected saved records.
+ */
+function computeOverallCalculation(selectedRecords, carryoverEnabled = true) {
+  const sorted = [...(selectedRecords || [])].sort((a, b) => (a.date || '').localeCompare(b.date || ''));
+  let totalGiven = 0;
+  let totalSpent = 0;
+  let daysCount = 0;
+  let itemsCount = 0;
+  const itemMap = {};
+  const stockMap = {};
+
+  sorted.forEach(rec => {
+    totalGiven += parseFloat(rec.totals?.given) || 0;
+    totalSpent += parseFloat(rec.totals?.spent) || 0;
+    const recDays = Array.isArray(rec.days) ? rec.days : [];
+    daysCount += recDays.length;
+
+    recDays.forEach(day => {
+      (day.items || []).forEach(it => {
+        itemsCount += 1;
+        const unit = it.unit || 'ಕೆಜಿ';
+        const key = `${it.name}|${unit}`;
+        if (!itemMap[key]) {
+          itemMap[key] = {
+            name: it.name,
+            englishName: it.englishName || it.name,
+            unit,
+            totalQty: 0,
+            totalCost: 0,
+            purchaseCount: 0
+          };
+        }
+        itemMap[key].totalQty = Math.round((itemMap[key].totalQty + (parseFloat(it.qty) || 0)) * 100) / 100;
+        itemMap[key].totalCost = Math.round((itemMap[key].totalCost + (parseFloat(it.price) || 0)) * 100) / 100;
+        itemMap[key].purchaseCount += 1;
+      });
+    });
+
+    const recStock = rec.stockData ? Object.values(rec.stockData) : [];
+    recStock.forEach(st => {
+      const key = `${st.name}|${st.unit || 'ಕೆಜಿ'}`;
+      if (!stockMap[key]) {
+        stockMap[key] = {
+          name: st.name,
+          englishName: st.englishName || st.name,
+          unit: st.unit || 'ಕೆಜಿ',
+          totalBought: 0,
+          consumed: 0,
+          remaining: 0,
+          minStock: 0,
+          needToBuy: 0,
+          restockCost: 0,
+          totalVal: 0
+        };
+      }
+      stockMap[key].totalBought = Math.round((stockMap[key].totalBought + (parseFloat(st.totalBought) || 0)) * 100) / 100;
+      stockMap[key].consumed = Math.round((stockMap[key].consumed + (parseFloat(st.consumed) || 0)) * 100) / 100;
+      stockMap[key].minStock = Math.max(stockMap[key].minStock, parseFloat(st.minStock) || 0);
+      stockMap[key].totalVal += (parseFloat(st.totalBought) || 0) * (parseFloat(st.avgPrice) || 0);
+    });
+  });
+
+  const openingCarryover = (carryoverEnabled && sorted.length > 0 && typeof sorted[0].openingCarryover === 'number')
+    ? Math.round(sorted[0].openingCarryover * 100) / 100
+    : 0;
+  totalGiven = Math.round(totalGiven * 100) / 100;
+  totalSpent = Math.round(totalSpent * 100) / 100;
+  const periodNet = Math.round((totalGiven - totalSpent) * 100) / 100;
+  const totalAvailable = Math.round((openingCarryover + totalGiven) * 100) / 100;
+  const finalBalance = Math.round((totalAvailable - totalSpent) * 100) / 100;
+
+  const items = Object.values(itemMap)
+    .map(it => ({
+      ...it,
+      avgRate: it.totalQty > 0 ? Math.round((it.totalCost / it.totalQty) * 100) / 100 : 0,
+      sharePct: totalSpent > 0 ? Math.round((it.totalCost / totalSpent) * 1000) / 10 : 0
+    }))
+    .sort((a, b) => b.totalCost - a.totalCost);
+
+  const stocks = Object.values(stockMap).map(st => {
+    const remaining = Math.max(0, Math.round((st.totalBought - st.consumed) * 10) / 10);
+    const needToBuy = Math.max(0, Math.round((st.minStock - remaining) * 10) / 10);
+    const avgPrice = st.totalBought > 0 ? Math.round((st.totalVal / st.totalBought) * 100) / 100 : 0;
+    const restockCost = Math.round(needToBuy * avgPrice);
+    const status = remaining <= 0 ? 'out' : (remaining < st.minStock ? 'low' : 'ok');
+    return {
+      name: st.name,
+      englishName: st.englishName,
+      unit: st.unit,
+      totalBought: st.totalBought,
+      consumed: st.consumed,
+      remaining,
+      minStock: st.minStock,
+      needToBuy,
+      avgPrice,
+      restockCost,
+      status
+    };
+  });
+
+  const dates = sorted.map(r => r.date).filter(Boolean).sort();
+  return {
+    recordsCount: sorted.length,
+    daysCount,
+    itemsCount,
+    dateRange: dates.length > 0 ? `${isoToDisplayDate(dates[0])} -> ${isoToDisplayDate(dates[dates.length - 1])}` : 'None',
+    openingCarryover,
+    totalGiven,
+    totalAvailable,
+    totalSpent,
+    periodNet,
+    finalBalance,
+    items,
+    stocks
+  };
+}
+
+
+

@@ -22,11 +22,33 @@ let sheetConfig = [
 ];
 let customSheets = ['Extra_Items'];
 
+const SAVED_STORAGE_KEY = 'vegbudget_saved_records_v1';
+const OVERALL_STORAGE_KEY = 'vegbudget_overall_saves_v1';
+const CARRYOVER_PREF_KEY = 'vegbudget_carryover_enabled';
+
 let dailyChartInstance = null;
 let itemChartInstance = null;
 let currentStockFilter = 'all';
 let currentStockDateFilter = 'all';
 let deletedStockKeys = new Set();
+let carryoverEnabled = (typeof localStorage !== 'undefined' && localStorage.getItem(CARRYOVER_PREF_KEY) !== 'false');
+let showAdvancedDailyCols = false;
+
+// Saved Records, Overall Summaries & Calendar State
+let savedRecords = [];
+let overallSaves = [];
+let activeSavedId = null;
+let calViewYear = new Date().getFullYear();
+let calViewMonth = new Date().getMonth() + 1;
+let calSelectedDateISO = '';
+let calFilterDateISO = '';
+let calInspectorSubTab = 'transactions';
+let activeHistoryView = 'daily';
+let selectedDailyIds = new Set();
+let selectedWeekKeys = new Set();
+let selectedMonthKeys = new Set();
+let overallPreviewSubTab = 'items';
+let localStorageInfo = { isDesktop: false, currentDir: '', defaultDir: '', isCustom: false };
 
 // Verification queue state
 let verifyQueue = [];
@@ -37,8 +59,13 @@ let verifyReturnAfterEdit = false;
 document.addEventListener('DOMContentLoaded', () => {
   applyTranslations();
   initDefaultMonthYear();
+  loadSavedRecordsFromStorage();
+  initCalendarDefaults();
   updateTodayDate();
   populateVegPresetList();
+
+  const coEl = document.getElementById('carryoverToggle');
+  if (coEl) coEl.checked = carryoverEnabled;
 
   document.querySelectorAll('.tab-btn').forEach(btn => {
     btn.addEventListener('click', () => switchTab(btn.dataset.tab));
@@ -56,8 +83,9 @@ document.addEventListener('DOMContentLoaded', () => {
     renderAllViews();
   });
 
-  // Start with empty input box and render initial views (including editable Stock Tracker)
+  // Start with empty input box and render initial views (including Calendar & Stock Tracker)
   renderAllViews();
+  initLocalDiskStore();
 });
 
 function initDefaultMonthYear() {
@@ -175,8 +203,14 @@ function parseAndDisplay(promptVerification = true) {
   }
 }
 
+function getSessionInitialCarryover(days = parsedData.days) {
+  return getInitialCarryoverFromHistory(savedRecords, days, activeSavedId, carryoverEnabled);
+}
+
 function recalculateAndRender() {
   const agg = calculateAggregations(parsedData.days, parsedData.stockData, deletedStockKeys);
+  const initialOpening = getSessionInitialCarryover(parsedData.days);
+  calculateCarryoverSeries(parsedData.days, carryoverEnabled, initialOpening);
   parsedData.totals = agg.totals;
   parsedData.itemSummary = agg.itemSummary;
   parsedData.stockData = agg.stockData;
@@ -184,6 +218,9 @@ function recalculateAndRender() {
 }
 
 function renderAllViews() {
+  renderActiveRecordBanner();
+  renderCalendarTab();
+
   if (!parsedData.days || parsedData.days.length === 0) {
     document.getElementById('parseStatusCard').style.display = 'none';
     document.getElementById('kannadaAssistantCard').style.display = 'none';
@@ -254,10 +291,34 @@ function renderParseStatus() {
             )}
           </p>
           ${mismatchNote}
+          <div class="quick-next-bar">
+            <button class="btn btn-sm btn-primary" onclick="switchTab('results')">
+              <i class="fas fa-table-list"></i> ${t('quickNextDaily')}
+            </button>
+            <button class="btn btn-sm btn-outline" onclick="switchTab('summary')">
+              <i class="fas fa-chart-pie"></i> ${t('quickNextBudget')}
+            </button>
+            <button class="btn btn-sm btn-outline" onclick="goToSaveCalendar()">
+              <i class="fas fa-floppy-disk"></i> ${t('quickNextSave')}
+            </button>
+          </div>
         </div>
       </div>
     </div>
   `;
+}
+
+function sortParsedDaysByDate() {
+  if (!parsedData.days || parsedData.days.length < 2) return;
+  parsedData.days = sortDaysByDate(parsedData.days);
+  recalculateAndRender();
+}
+
+function toggleAdvancedDailyCols() {
+  showAdvancedDailyCols = !showAdvancedDailyCols;
+  const btn = document.getElementById('toggleAdvancedColsBtn');
+  if (btn) btn.classList.toggle('active', showAdvancedDailyCols);
+  renderDailyResults();
 }
 
 // ==================== DAILY DETAILS & GUI EDITOR ====================
@@ -287,6 +348,8 @@ function renderDailyResults() {
   }
 
   const sheetOptions = getAvailableSheets();
+  const adv = showAdvancedDailyCols;
+  const colSpanCount = adv ? 9 : 7;
 
   container.innerHTML = parsedData.days.map((day, dIdx) => {
     const dayNameDisplay = getDayDisplayName(day, lang);
@@ -295,11 +358,16 @@ function renderDailyResults() {
       ? `<span class="status-pill match"><i class="fas fa-check"></i> ${t('matched')}</span>`
       : `<span class="status-pill diff"><i class="fas fa-triangle-exclamation"></i> ${t('mismatch', diffAmt)}</span>`;
 
-    const balClass = day.balance >= 0 ? 'positive' : 'negative';
-    const balLabel = `${t('balance')}: ${day.balance < 0 ? '-' : ''}₹${Math.abs(day.balance).toLocaleString('en-IN')}`;
+    const shownBal = carryoverEnabled ? (day.closingBalance ?? day.balance) : day.balance;
+    const balClass = shownBal >= 0 ? 'positive' : 'negative';
+    const balLabelText = carryoverEnabled ? t('colCarryoverOut') : t('balance');
+    const balLabel = `${balLabelText}: ${shownBal < 0 ? '-' : ''}₹${Math.abs(shownBal).toLocaleString('en-IN')}`;
+    const carryInBadge = carryoverEnabled && day.openingCarryover
+      ? `<span class="day-badge" style="background:#f3e5f5; color:#6a1b9a;"><i class="fas fa-arrow-right-to-bracket"></i> ${t('colCarryoverIn')}: ₹${day.openingCarryover.toLocaleString('en-IN')}</span>`
+      : '';
 
     const rowsHtml = day.items.length === 0
-      ? `<tr><td colspan="9" style="text-align:center; padding:1.2rem; color:var(--text-muted);">${t('noItems')}</td></tr>`
+      ? `<tr><td colspan="${colSpanCount}" style="text-align:center; padding:1.2rem; color:var(--text-muted);">${t('noItems')}</td></tr>`
       : day.items.map((it, idx) => {
           const itemPrimary = lang === 'en' ? (it.englishName || it.name) : it.name;
           const itemSecondary = lang === 'en' ? it.name : it.englishName;
@@ -321,17 +389,18 @@ function renderDailyResults() {
               <td>
                 <strong>${escapeHtml(itemPrimary)}</strong>
                 ${itemSecondary && itemSecondary !== itemPrimary ? `<span class="sub-text">(${escapeHtml(itemSecondary)})</span>` : ''}
+                ${!adv && isUncertain ? `<span class="status-pill diff" style="margin-left:0.35rem;"><i class="fas fa-question"></i></span>` : ''}
               </td>
               <td><strong>${it.qty}</strong></td>
               <td><span class="tag-badge">${escapeHtml(unitDisplay)}</span></td>
               <td>₹${it.unitPrice.toFixed(2)}</td>
               <td><strong>₹${it.price.toLocaleString('en-IN')}</strong></td>
-              <td>${confPill}</td>
+              ${adv ? `<td>${confPill}</td>
               <td>
                 <select class="sheet-select-inline" onchange="changeItemSheet(${dIdx}, ${idx}, this.value)">
                   ${sheetOptsHtml}
                 </select>
-              </td>
+              </td>` : ''}
               <td>
                 <div class="action-cell">
                   <button class="icon-btn" title="${t('btnMoveUp')}" onclick="moveItem(${dIdx}, ${idx}, -1)" ${idx === 0 ? 'disabled' : ''}>
@@ -369,6 +438,7 @@ function renderDailyResults() {
             </div>
           </div>
           <div class="day-badges">
+            ${carryInBadge}
             <span class="day-badge badge-given"><i class="fas fa-hand-holding-dollar"></i> ${t('given')}: ₹${day.givenAmount.toLocaleString('en-IN')}</span>
             <span class="day-badge badge-spent"><i class="fas fa-receipt"></i> ${t('spent')}: ₹${day.calculatedSpent.toLocaleString('en-IN')}</span>
             <span class="day-badge badge-balance ${balClass}"><i class="fas fa-wallet"></i> ${balLabel}</span>
@@ -401,8 +471,7 @@ function renderDailyResults() {
                   <th>${t('thUnit')}</th>
                   <th>${t('thUnitPrice')}</th>
                   <th>${t('thPrice')}</th>
-                  <th>${t('thConfidence')}</th>
-                  <th>${t('thSheet')}</th>
+                  ${adv ? `<th>${t('thConfidence')}</th><th>${t('thSheet')}</th>` : ''}
                   <th>${t('thActions')}</th>
                 </tr>
               </thead>
@@ -411,10 +480,13 @@ function renderDailyResults() {
           </div>
           <div class="day-footer-bar">
             <div class="day-totals">
+              ${carryoverEnabled ? `<div class="day-total-item">${t('colCarryoverIn')}: <strong style="color:${(day.openingCarryover || 0) >= 0 ? 'var(--blue)' : 'var(--danger)'}">₹${(day.openingCarryover || 0).toLocaleString('en-IN')}</strong></div>` : ''}
               <div class="day-total-item">${t('given')}: <strong>₹${day.givenAmount.toLocaleString('en-IN')}</strong></div>
+              ${carryoverEnabled ? `<div class="day-total-item">${t('colAvailableBudget')}: <strong style="color:var(--primary-dark);">₹${(day.availableBudget ?? day.givenAmount).toLocaleString('en-IN')}</strong></div>` : ''}
               <div class="day-total-item">${t('calculatedTotal')}: <strong>₹${day.calculatedSpent.toLocaleString('en-IN')}</strong></div>
-              <div class="day-total-item">${t('reportedBill')}: <strong>₹${day.reportedBill.toLocaleString('en-IN')}</strong> ${syncBillBtn}</div>
-              <div class="day-total-item">${t('balance')}: <strong style="color:${day.balance >= 0 ? 'var(--primary)' : 'var(--danger)'}">₹${day.balance.toLocaleString('en-IN')}</strong></div>
+              <div class="day-total-item">${t('colDayNet')}: <strong style="color:${day.balance >= 0 ? 'var(--text-mid)' : 'var(--danger)'}">₹${day.balance.toLocaleString('en-IN')}</strong></div>
+              <div class="day-total-item">${carryoverEnabled ? t('colCarryoverOut') : t('balance')}: <strong style="color:${shownBal >= 0 ? 'var(--primary)' : 'var(--danger)'}">₹${shownBal.toLocaleString('en-IN')}</strong></div>
+              ${day.reportedBill ? `<div class="day-total-item">${t('reportedBill')}: <strong>₹${day.reportedBill.toLocaleString('en-IN')}</strong> ${syncBillBtn}</div>` : ''}
               ${day.reportedRemaining !== null && day.reportedRemaining !== undefined
                 ? `<div class="day-total-item">${t('remainingLabel')}: <strong>₹${day.reportedRemaining.toLocaleString('en-IN')}</strong></div>` : ''}
             </div>
@@ -807,16 +879,32 @@ function skipAllVerification() {
   showToast(t('verifyAllDone'), 'i');
 }
 
-// ==================== SUMMARY & CHARTS TAB ====================
+// ==================== BUDGET & CARRYOVER TAB ====================
+function onCarryoverToggle(checked) {
+  carryoverEnabled = !!checked;
+  if (typeof localStorage !== 'undefined') {
+    localStorage.setItem(CARRYOVER_PREF_KEY, String(carryoverEnabled));
+  }
+  persistSavedRecords();
+  recalculateAndRender();
+}
+
 function renderSummaryTab() {
   const lang = getLang();
   const { days, totals, itemSummary } = parsedData;
+  const initialOpening = getSessionInitialCarryover(days);
+  calculateCarryoverSeries(days, carryoverEnabled, initialOpening);
+
   document.getElementById('noSummary').style.display = 'none';
   document.getElementById('summaryContainer').style.display = 'block';
 
+  const finalCarriedOut = (carryoverEnabled && days.length > 0)
+    ? (days[days.length - 1].closingBalance ?? totals.balance)
+    : totals.balance;
+
   document.getElementById('sumGiven').textContent = '₹' + totals.given.toLocaleString('en-IN');
   document.getElementById('sumSpent').textContent = '₹' + totals.spent.toLocaleString('en-IN');
-  document.getElementById('sumBalance').textContent = '₹' + totals.balance.toLocaleString('en-IN');
+  document.getElementById('sumBalance').textContent = '₹' + finalCarriedOut.toLocaleString('en-IN');
   document.getElementById('sumDays').textContent = days.length;
 
   const tbody = document.getElementById('summaryTableBody');
@@ -826,33 +914,47 @@ function renderSummaryTab() {
       ? `<span class="status-pill match"><i class="fas fa-check"></i> ${t('matched')}</span>`
       : `<span class="status-pill diff"><i class="fas fa-triangle-exclamation"></i> ${t('mismatch', diff)}</span>`;
 
+    const openCarry = day.openingCarryover || 0;
+    const avail = day.availableBudget ?? day.givenAmount;
+    const dayNet = day.dayNet ?? day.balance;
+    const carriedOut = carryoverEnabled ? (day.closingBalance ?? day.balance) : day.balance;
+
     return `
       <tr>
         <td><strong>${escapeHtml(getDayDisplayName(day, lang))}</strong></td>
         <td>${escapeHtml(day.date || t('dateNone'))}</td>
-        <td>₹${day.givenAmount.toLocaleString('en-IN')}</td>
-        <td><strong>₹${day.calculatedSpent.toLocaleString('en-IN')}</strong></td>
-        <td>₹${day.reportedBill.toLocaleString('en-IN')}</td>
-        <td>${checkBadge}</td>
-        <td style="color:${day.balance >= 0 ? 'var(--primary)' : 'var(--danger)'}; font-weight:700;">
-          ₹${day.balance.toLocaleString('en-IN')}
+        <td style="color:${openCarry >= 0 ? 'var(--blue)' : 'var(--danger)'}; font-weight:600;">
+          ${carryoverEnabled ? `₹${openCarry.toLocaleString('en-IN')}` : '—'}
         </td>
-        <td>${day.items.length}</td>
+        <td>₹${day.givenAmount.toLocaleString('en-IN')}</td>
+        <td><strong>₹${avail.toLocaleString('en-IN')}</strong></td>
+        <td><strong>₹${day.calculatedSpent.toLocaleString('en-IN')}</strong></td>
+        <td style="color:${dayNet >= 0 ? 'var(--text-mid)' : 'var(--danger)'}; font-weight:600;">
+          ₹${dayNet.toLocaleString('en-IN')}
+        </td>
+        <td style="color:${carriedOut >= 0 ? 'var(--primary)' : 'var(--danger)'}; font-weight:700;">
+          ₹${carriedOut.toLocaleString('en-IN')}
+        </td>
+        <td>${checkBadge}</td>
       </tr>
     `;
   }).join('');
 
+  const totalAvailDisplay = carryoverEnabled ? Math.round((initialOpening + totals.given) * 100) / 100 : totals.given;
   document.getElementById('summaryTableFoot').innerHTML = `
     <tr>
       <td colspan="2"><strong>${t('grandTotal')}</strong></td>
+      <td style="color:${initialOpening >= 0 ? 'var(--blue)' : 'var(--danger)'}"><strong>${carryoverEnabled ? `₹${initialOpening.toLocaleString('en-IN')}` : '—'}</strong></td>
       <td><strong>₹${totals.given.toLocaleString('en-IN')}</strong></td>
+      <td><strong>₹${totalAvailDisplay.toLocaleString('en-IN')}</strong></td>
       <td><strong>₹${totals.spent.toLocaleString('en-IN')}</strong></td>
-      <td>-</td>
-      <td>-</td>
-      <td style="color:${totals.balance >= 0 ? 'var(--primary)' : 'var(--danger)'}">
+      <td style="color:${totals.balance >= 0 ? 'var(--text-mid)' : 'var(--danger)'}">
         <strong>₹${totals.balance.toLocaleString('en-IN')}</strong>
       </td>
-      <td><strong>${totals.itemsCount} ${t('items')}</strong></td>
+      <td style="color:${finalCarriedOut >= 0 ? 'var(--primary)' : 'var(--danger)'}">
+        <strong>₹${finalCarriedOut.toLocaleString('en-IN')}</strong>
+      </td>
+      <td><strong>${days.length} ${t('day')}</strong></td>
     </tr>
   `;
 
@@ -1471,9 +1573,12 @@ function exportExcel() {
       'Unit (ಘಟಕ)': it.unit,
       'Rate/Unit (ದರ)': it.unitPrice,
       'Total Price (ಒಟ್ಟು ಬೆಲೆ)': it.price,
+      'Prev. Carryover (ಹಿಂದಿನ ಉಳಿಕೆ)': carryoverEnabled ? (day.openingCarryover || 0) : 0,
       'Day Given (ಕೊಟ್ಟಿದ್ದು)': day.givenAmount,
+      'Total Available (ಲಭ್ಯ ಬಜೆಟ್)': day.availableBudget ?? day.givenAmount,
       'Day Spent (ಖರ್ಚು)': day.calculatedSpent,
-      'Day Balance (ಉಳಿಕೆ)': day.balance
+      'Day Net (ದಿನದ ಉಳಿಕೆ)': day.balance,
+      'Final / Carried Out (ಅಂತಿಮ ಉಳಿಕೆ)': carryoverEnabled ? (day.closingBalance ?? day.balance) : day.balance
     });
 
     sheetConfig.filter(s => s.enabled).forEach(cfg => {
@@ -1491,15 +1596,23 @@ function exportExcel() {
         }
         XLSX.utils.book_append_sheet(wb, XLSX.utils.json_to_sheet(dailyRows), sanitizeSheetTabName(cfg.name, usedNames));
       } else if (cfg.type === 'summary') {
+        const initCarry = getSessionInitialCarryover(parsedData.days);
+        calculateCarryoverSeries(parsedData.days, carryoverEnabled, initCarry);
+        const lastCarryOut = (carryoverEnabled && parsedData.days.length > 0)
+          ? (parsedData.days[parsedData.days.length - 1].closingBalance ?? parsedData.totals.balance)
+          : parsedData.totals.balance;
         const summaryRows = parsedData.days.map(d => ({
           'Day (ದಿನ)': d.day,
           'Day (English)': d.dayEn || d.day,
-          'Date (ದಿನಾಂಕ)': d.date || '',
+          'Date (ದಿನಾಂಕ)': d.date || 'None',
           'Items Count': d.items.length,
+          'Prev. Carryover (ಹಿಂದಿನ ಉಳಿಕೆ)': carryoverEnabled ? (d.openingCarryover || 0) : 0,
           'Given (ಕೊಟ್ಟ ಹಣ)': d.givenAmount,
+          'Total Available (ಲಭ್ಯ ಬಜೆಟ್)': d.availableBudget ?? d.givenAmount,
           'Calculated Spent (ಲೆಕ್ಕದ ಖರ್ಚು)': d.calculatedSpent,
+          'Day Net (ದಿನದ ಉಳಿಕೆ)': d.dayNet ?? d.balance,
+          'Final / Carried Out (ಅಂತಿಮ ಉಳಿಕೆ)': carryoverEnabled ? (d.closingBalance ?? d.balance) : d.balance,
           'Reported Bill (ವರದಿ ಬಿಲ್)': d.reportedBill,
-          'Balance (ಉಳಿಕೆ)': d.balance,
           'Cross-Check (ತಾಳೆ)': d.billMismatch ? 'Mismatch' : 'Matched',
           'Remark (ಟಿಪ್ಪಣಿ)': d.remark || ''
         }));
@@ -1508,10 +1621,13 @@ function exportExcel() {
           'Day (English)': 'Grand Total',
           'Date (ದಿನಾಂಕ)': '',
           'Items Count': parsedData.totals.itemsCount,
+          'Prev. Carryover (ಹಿಂದಿನ ಉಳಿಕೆ)': carryoverEnabled ? initCarry : 0,
           'Given (ಕೊಟ್ಟ ಹಣ)': parsedData.totals.given,
+          'Total Available (ಲಭ್ಯ ಬಜೆಟ್)': carryoverEnabled ? (initCarry + parsedData.totals.given) : parsedData.totals.given,
           'Calculated Spent (ಲೆಕ್ಕದ ಖರ್ಚು)': parsedData.totals.spent,
+          'Day Net (ದಿನದ ಉಳಿಕೆ)': parsedData.totals.balance,
+          'Final / Carried Out (ಅಂತಿಮ ಉಳಿಕೆ)': lastCarryOut,
           'Reported Bill (ವರದಿ ಬಿಲ್)': '',
-          'Balance (ಉಳಿಕೆ)': parsedData.totals.balance,
           'Cross-Check (ತಾಳೆ)': parsedData.totals.mismatchDays === 0 ? 'All Matched' : `${parsedData.totals.mismatchDays} Mismatch`,
           'Remark (ಟಿಪ್ಪಣಿ)': ''
         });
@@ -1617,21 +1733,23 @@ function exportPDF() {
     doc.text('Daily Spending & Cross-Verification Summary', 14, yPos);
     yPos += 4;
 
+    calculateCarryoverSeries(parsedData.days, carryoverEnabled, 0);
     doc.autoTable({
       startY: yPos,
-      head: [['Day', 'Date', 'Given', 'Calculated', 'Reported', 'Balance', 'Check']],
+      head: [['Day', 'Date', 'Carry In', 'Given', 'Available', 'Spent', 'Final/Carry Out', 'Check']],
       body: parsedData.days.map(d => [
         d.dayEn || d.day,
-        d.date || '-',
+        d.date || 'None',
+        carryoverEnabled ? `Rs. ${(d.openingCarryover || 0).toLocaleString('en-IN')}` : '-',
         `Rs. ${d.givenAmount.toLocaleString('en-IN')}`,
+        `Rs. ${(d.availableBudget ?? d.givenAmount).toLocaleString('en-IN')}`,
         `Rs. ${d.calculatedSpent.toLocaleString('en-IN')}`,
-        `Rs. ${d.reportedBill.toLocaleString('en-IN')}`,
-        `Rs. ${d.balance.toLocaleString('en-IN')}`,
+        `Rs. ${(carryoverEnabled ? (d.closingBalance ?? d.balance) : d.balance).toLocaleString('en-IN')}`,
         d.billMismatch ? 'Diff' : 'OK'
       ]),
       theme: 'striped',
       headStyles: { fillColor: [21, 101, 192], textColor: 255 },
-      styles: { fontSize: 8 }
+      styles: { fontSize: 7.5 }
     });
     yPos = doc.lastAutoTable.finalY + 8;
 
@@ -1691,9 +1809,11 @@ function exportTXT() {
     txt += `• Balance (ಒಟ್ಟು ಉಳಿಕೆ)         : ₹${parsedData.totals.balance.toLocaleString('en-IN')}\n`;
     txt += `• Days: ${parsedData.days.length} | Items: ${parsedData.totals.itemsCount}\n\n`;
 
-    txt += '[2] DAILY BREAKDOWN (ದಿನವಾರ ವಿವರ)\n' + line;
+    txt += '[2] DAILY BREAKDOWN & CARRYOVER (ದಿನವಾರ ವಿವರ)\n' + line;
+    calculateCarryoverSeries(parsedData.days, carryoverEnabled, 0);
     parsedData.days.forEach(d => {
-      txt += `▶ ${d.day} (${d.dayEn}) | Date: ${d.date || '-'} | Given: ₹${d.givenAmount} | Spent: ₹${d.calculatedSpent} | Balance: ₹${d.balance}\n`;
+      const carryStr = carryoverEnabled ? `Carry In: ₹${d.openingCarryover || 0} | Avail: ₹${d.availableBudget ?? d.givenAmount} | Final: ₹${d.closingBalance ?? d.balance}` : `Balance: ₹${d.balance}`;
+      txt += `▶ ${d.day} (${d.dayEn}) | Date: ${d.date || 'None'} | Given: ₹${d.givenAmount} | Spent: ₹${d.calculatedSpent} | ${carryStr}\n`;
       d.items.forEach((it, i) => {
         txt += `   ${String(i + 1).padStart(2, ' ')}. ${it.name} (${it.englishName}) : ${it.qty} ${it.unit} x ₹${it.unitPrice.toFixed(2)} = ₹${it.price}\n`;
       });
@@ -1728,9 +1848,1172 @@ function exportTXT() {
   }
 }
 
+// ==================== LOCAL FOLDER STORAGE, CALENDAR & OVERALL SAVES ====================
+function loadSavedRecordsFromStorage() {
+  try {
+    const raw = localStorage.getItem(SAVED_STORAGE_KEY);
+    savedRecords = raw ? JSON.parse(raw) : [];
+    if (!Array.isArray(savedRecords)) savedRecords = [];
+  } catch (e) {
+    savedRecords = [];
+  }
+  try {
+    const rawOv = localStorage.getItem(OVERALL_STORAGE_KEY);
+    overallSaves = rawOv ? JSON.parse(rawOv) : [];
+    if (!Array.isArray(overallSaves)) overallSaves = [];
+  } catch (e) {
+    overallSaves = [];
+  }
+}
+
+async function initLocalDiskStore() {
+  const api = window.vegBudgetStorage;
+  if (!api || !api.isDesktop) {
+    updateLocalFolderUI();
+    return;
+  }
+  try {
+    const res = await api.loadStore();
+    if (res && res.info) {
+      localStorageInfo = res.info;
+    }
+    if (res && res.ok && res.data) {
+      const diskRecords = Array.isArray(res.data.records) ? res.data.records : [];
+      const diskOverall = Array.isArray(res.data.overallSaves) ? res.data.overallSaves : [];
+
+      // If disk store is empty on first launch, migrate existing localStorage records to disk save/ folder
+      if (diskRecords.length === 0 && diskOverall.length === 0 && (savedRecords.length > 0 || overallSaves.length > 0)) {
+        await api.saveStore({ carryoverEnabled, records: savedRecords, overallSaves });
+      } else {
+        savedRecords = diskRecords;
+        overallSaves = diskOverall;
+        if (typeof res.data.carryoverEnabled === 'boolean') {
+          carryoverEnabled = res.data.carryoverEnabled;
+          const coEl = document.getElementById('carryoverToggle');
+          if (coEl) coEl.checked = carryoverEnabled;
+          if (typeof localStorage !== 'undefined') {
+            localStorage.setItem(CARRYOVER_PREF_KEY, String(carryoverEnabled));
+          }
+        }
+        if (typeof localStorage !== 'undefined') {
+          localStorage.setItem(SAVED_STORAGE_KEY, JSON.stringify(savedRecords));
+          localStorage.setItem(OVERALL_STORAGE_KEY, JSON.stringify(overallSaves));
+        }
+      }
+    }
+  } catch (err) {
+    console.warn('Local disk store init warning:', err);
+  }
+  updateLocalFolderUI();
+  recalculateAndRender();
+}
+
+function updateLocalFolderUI() {
+  const pathEl = document.getElementById('localSaveFolderPath');
+  const hintEl = document.getElementById('localSaveFolderHint');
+  const actionsEl = document.getElementById('desktopFolderActions');
+  const resetBtn = document.getElementById('btnResetSaveFolder');
+  if (!pathEl) return;
+
+  if (window.vegBudgetStorage && window.vegBudgetStorage.isDesktop && localStorageInfo.currentDir) {
+    pathEl.textContent = localStorageInfo.currentDir;
+    if (hintEl) hintEl.textContent = t('localFolderHint');
+    if (actionsEl) actionsEl.style.display = 'flex';
+    if (resetBtn) resetBtn.style.display = localStorageInfo.isCustom ? 'inline-flex' : 'none';
+  } else {
+    pathEl.textContent = 'Browser LocalStorage (save/ folder active in VegBudget-Manager.exe)';
+    if (hintEl) hintEl.textContent = t('browserFolderHint');
+    if (actionsEl) actionsEl.style.display = 'none';
+  }
+}
+
+async function chooseLocalSaveFolder() {
+  const api = window.vegBudgetStorage;
+  if (!api || !api.isDesktop) return;
+  const res = await api.chooseSaveFolder();
+  if (!res || res.canceled) return;
+  localStorageInfo = res.info || localStorageInfo;
+
+  const newRecords = Array.isArray(res.data?.records) ? res.data.records : [];
+  const newOverall = Array.isArray(res.data?.overallSaves) ? res.data.overallSaves : [];
+  // Merge if the newly picked folder has existing files, otherwise copy current records into the chosen folder
+  if (newRecords.length > 0 || newOverall.length > 0) {
+    const existingIds = new Set(newRecords.map(r => r.id));
+    savedRecords.forEach(r => { if (!existingIds.has(r.id)) newRecords.push(r); });
+    const existingOvIds = new Set(newOverall.map(o => o.id));
+    overallSaves.forEach(o => { if (!existingOvIds.has(o.id)) newOverall.push(o); });
+    savedRecords = newRecords;
+    overallSaves = newOverall;
+  }
+  persistSavedRecords();
+  updateLocalFolderUI();
+  recalculateAndRender();
+  showToast(t('folderChangedMsg', localStorageInfo.currentDir), 's');
+}
+
+async function resetLocalSaveFolder() {
+  const api = window.vegBudgetStorage;
+  if (!api || !api.isDesktop) return;
+  const res = await api.resetSaveFolder();
+  if (res && res.info) localStorageInfo = res.info;
+  if (res && res.data) {
+    if (Array.isArray(res.data.records) && res.data.records.length > 0) {
+      savedRecords = res.data.records;
+    }
+    if (Array.isArray(res.data.overallSaves) && res.data.overallSaves.length > 0) {
+      overallSaves = res.data.overallSaves;
+    }
+  }
+  persistSavedRecords();
+  updateLocalFolderUI();
+  recalculateAndRender();
+  showToast(t('folderResetMsg', localStorageInfo.currentDir), 'i');
+}
+
+async function openLocalSaveFolder() {
+  const api = window.vegBudgetStorage;
+  if (!api || !api.isDesktop) return;
+  await api.openSaveFolder();
+}
+
+function persistSavedRecords() {
+  try {
+    if (typeof localStorage !== 'undefined') {
+      localStorage.setItem(SAVED_STORAGE_KEY, JSON.stringify(savedRecords));
+      localStorage.setItem(OVERALL_STORAGE_KEY, JSON.stringify(overallSaves));
+    }
+  } catch (e) {
+    showToast('Storage quota exceeded: ' + e.message, 'e');
+  }
+  const api = window.vegBudgetStorage;
+  if (api && api.isDesktop) {
+    api.saveStore({
+      carryoverEnabled,
+      records: savedRecords,
+      overallSaves
+    }).then(res => {
+      if (res && res.info) {
+        localStorageInfo = res.info;
+        updateLocalFolderUI();
+      }
+      if (res && !res.ok) {
+        showToast('Disk save failed: ' + (res.error || 'Unknown error'), 'e');
+      }
+    }).catch(err => {
+      console.error('Disk save error:', err);
+    });
+  }
+}
+
+function initCalendarDefaults() {
+  const todayISO = getTodayISO();
+  calSelectedDateISO = todayISO;
+  const dateEl = document.getElementById('saveRecordDate');
+  if (dateEl && !dateEl.value) dateEl.value = todayISO;
+}
+
+function goToSaveCalendar() {
+  switchTab('calendar');
+  populateSaveScopeDropdown();
+  const dateEl = document.getElementById('saveRecordDate');
+  if (dateEl && parsedData.days.length === 1 && parsedData.days[0].date) {
+    const iso = displayDateToISO(parsedData.days[0].date);
+    if (iso) {
+      dateEl.value = iso;
+      calSelectedDateISO = iso;
+      const [y, m] = iso.split('-').map(n => parseInt(n, 10));
+      calViewYear = y;
+      calViewMonth = m;
+    }
+  }
+  renderCalendarTab();
+}
+
+function populateSaveScopeDropdown() {
+  const sel = document.getElementById('saveRecordScope');
+  if (!sel) return;
+  const lang = getLang();
+  const opts = [];
+  opts.push(`<option value="all">${t('scopeAllDays', parsedData.days.length)}</option>`);
+  parsedData.days.forEach((d, i) => {
+    const dName = getDayDisplayName(d, lang);
+    const dDate = d.date || t('dateNone');
+    opts.push(`<option value="day_${i}">${t('scopeSingleDay', i + 1, escapeHtml(dName), escapeHtml(dDate))}</option>`);
+  });
+  sel.innerHTML = opts.join('');
+}
+
+function renderActiveRecordBanner() {
+  const banner = document.getElementById('activeRecordBanner');
+  const updateCalBtn = document.getElementById('btnUpdateLoadedInCal');
+  if (!banner) return;
+  const rec = activeSavedId ? savedRecords.find(r => r.id === activeSavedId) : null;
+  if (!rec) {
+    banner.style.display = 'none';
+    if (updateCalBtn) updateCalBtn.style.display = 'none';
+    return;
+  }
+  banner.style.display = 'flex';
+  document.getElementById('activeRecordText').textContent = t('editingLoadedBanner', rec.name, rec.displayDate || isoToDisplayDate(rec.date));
+  if (updateCalBtn) updateCalBtn.style.display = 'inline-flex';
+}
+
+function detachActiveRecord() {
+  activeSavedId = null;
+  clearInput();
+}
+
+function buildPayloadForScope(scopeVal, targetDateISO = '') {
+  let daysToSave = JSON.parse(JSON.stringify(parsedData.days || []));
+  let stockToSave = JSON.parse(JSON.stringify(parsedData.stockData || {}));
+
+  if (scopeVal && scopeVal.startsWith('day_')) {
+    const idx = parseInt(scopeVal.split('_')[1], 10);
+    if (!isNaN(idx) && parsedData.days[idx]) {
+      daysToSave = [JSON.parse(JSON.stringify(parsedData.days[idx]))];
+      const aggSingle = calculateAggregations(daysToSave, {});
+      stockToSave = aggSingle.stockData;
+    }
+  }
+  const agg = calculateAggregations(daysToSave, stockToSave);
+  let initCarry = getInitialCarryoverFromHistory(savedRecords, daysToSave, activeSavedId, carryoverEnabled);
+  if (initCarry === 0 && targetDateISO && carryoverEnabled) {
+    const rollups = computeHistoryRollups(savedRecords, true);
+    for (const r of rollups.dailyRecords) {
+      if (r.id !== activeSavedId && r.date && r.date < targetDateISO) {
+        initCarry = r.finalBudget || 0;
+      }
+    }
+  }
+  calculateCarryoverSeries(daysToSave, carryoverEnabled, initCarry);
+  const lastClosing = (carryoverEnabled && daysToSave.length > 0)
+    ? (daysToSave[daysToSave.length - 1].closingBalance ?? agg.totals.balance)
+    : agg.totals.balance;
+
+  return {
+    days: daysToSave,
+    stockData: agg.stockData,
+    itemSummary: agg.itemSummary,
+    totals: {
+      ...agg.totals,
+      openingCarryover: initCarry,
+      availableBudget: Math.round((initCarry + agg.totals.given) * 100) / 100,
+      finalBalance: lastClosing
+    },
+    carryoverEnabled
+  };
+}
+
+function saveCurrentToCalendar(overwriteLoaded = false) {
+  const hasStock = Object.keys(parsedData.stockData || {}).length > 0;
+  if ((!parsedData.days || parsedData.days.length === 0) && !hasStock) {
+    showToast(t('noData'), 'e');
+    return;
+  }
+
+  const nameInput = document.getElementById('saveRecordName');
+  const dateInput = document.getElementById('saveRecordDate');
+  const scopeInput = document.getElementById('saveRecordScope');
+  const notesInput = document.getElementById('saveRecordNotes');
+
+  const dateISO = (dateInput && dateInput.value) ? dateInput.value : getTodayISO();
+  const displayDate = isoToDisplayDate(dateISO);
+  const customName = (nameInput && nameInput.value.trim()) ? nameInput.value.trim() : `Budget ${displayDate}`;
+  const notes = notesInput ? notesInput.value.trim() : '';
+  const scopeVal = scopeInput ? scopeInput.value : 'all';
+  const payload = buildPayloadForScope(scopeVal, dateISO);
+  const nowISO = new Date().toISOString();
+
+  if (overwriteLoaded && activeSavedId) {
+    const idx = savedRecords.findIndex(r => r.id === activeSavedId);
+    if (idx >= 0) {
+      savedRecords[idx] = {
+        ...savedRecords[idx],
+        name: customName,
+        date: dateISO,
+        displayDate,
+        notes,
+        days: payload.days,
+        stockData: payload.stockData,
+        itemSummary: payload.itemSummary,
+        totals: payload.totals,
+        carryoverEnabled: payload.carryoverEnabled,
+        updatedAt: nowISO
+      };
+      calSelectedDateISO = dateISO;
+      persistSavedRecords();
+      recalculateAndRender();
+      showToast(t('updatedSuccessMsg', savedRecords[idx].name), 's');
+      return;
+    }
+  }
+
+  const newRec = {
+    id: 'rec_' + Date.now().toString(36) + '_' + Math.random().toString(36).slice(2, 6),
+    name: customName,
+    date: dateISO,
+    displayDate,
+    notes,
+    days: payload.days,
+    stockData: payload.stockData,
+    itemSummary: payload.itemSummary,
+    totals: payload.totals,
+    carryoverEnabled: payload.carryoverEnabled,
+    createdAt: nowISO,
+    updatedAt: nowISO
+  };
+  savedRecords.push(newRec);
+  activeSavedId = newRec.id;
+  calSelectedDateISO = dateISO;
+  selectedDailyIds.add(newRec.id);
+  if (nameInput) nameInput.value = '';
+  if (notesInput) notesInput.value = '';
+  persistSavedRecords();
+  recalculateAndRender();
+  showToast(t('savedSuccessMsg', newRec.name, displayDate), 's');
+}
+
+function updateActiveSavedRecord() {
+  if (!activeSavedId) return;
+  const idx = savedRecords.findIndex(r => r.id === activeSavedId);
+  if (idx < 0) return;
+  const payload = buildPayloadForScope('all', savedRecords[idx].date);
+  savedRecords[idx] = {
+    ...savedRecords[idx],
+    days: payload.days,
+    stockData: payload.stockData,
+    itemSummary: payload.itemSummary,
+    totals: payload.totals,
+    carryoverEnabled: payload.carryoverEnabled,
+    updatedAt: new Date().toISOString()
+  };
+  persistSavedRecords();
+  recalculateAndRender();
+  showToast(t('updatedSuccessMsg', savedRecords[idx].name), 's');
+}
+
+function openSavedRecord(id) {
+  const rec = savedRecords.find(r => r.id === id);
+  if (!rec) return;
+  activeSavedId = rec.id;
+  deletedStockKeys = new Set();
+  parsedData.days = JSON.parse(JSON.stringify(rec.days || []));
+  parsedData.stockData = JSON.parse(JSON.stringify(rec.stockData || {}));
+  parsedData.unparsedLines = [];
+  const agg = calculateAggregations(parsedData.days, parsedData.stockData);
+  const initCarry = getSessionInitialCarryover(parsedData.days);
+  calculateCarryoverSeries(parsedData.days, carryoverEnabled, initCarry);
+  parsedData.totals = agg.totals;
+  parsedData.itemSummary = agg.itemSummary;
+  parsedData.stockData = agg.stockData;
+
+  const nameEl = document.getElementById('saveRecordName');
+  const dateEl = document.getElementById('saveRecordDate');
+  const notesEl = document.getElementById('saveRecordNotes');
+  if (nameEl) nameEl.value = rec.name;
+  if (dateEl && rec.date) dateEl.value = rec.date;
+  if (notesEl) notesEl.value = rec.notes || '';
+
+  renderAllViews();
+  switchTab(parsedData.days.length > 0 ? 'results' : 'stock');
+  showToast(t('loadedSuccessMsg', rec.name, rec.displayDate || isoToDisplayDate(rec.date)), 's');
+}
+
+function openEditSavedModal(id) {
+  const rec = savedRecords.find(r => r.id === id);
+  if (!rec) return;
+  document.getElementById('editSavedId').value = rec.id;
+  document.getElementById('editSavedName').value = rec.name;
+  document.getElementById('editSavedDate').value = rec.date || getTodayISO();
+  document.getElementById('editSavedNotes').value = rec.notes || '';
+  document.getElementById('editSavedModal').style.display = 'flex';
+}
+
+function saveEditedRecordMeta() {
+  const id = document.getElementById('editSavedId').value;
+  const rec = savedRecords.find(r => r.id === id);
+  if (!rec) return;
+  const newName = document.getElementById('editSavedName').value.trim() || rec.name;
+  const newDate = document.getElementById('editSavedDate').value || rec.date;
+  const newNotes = document.getElementById('editSavedNotes').value.trim();
+
+  rec.name = newName;
+  rec.date = newDate;
+  rec.displayDate = isoToDisplayDate(newDate);
+  rec.notes = newNotes;
+  rec.updatedAt = new Date().toISOString();
+
+  if (activeSavedId === rec.id) {
+    const nameEl = document.getElementById('saveRecordName');
+    const dateEl = document.getElementById('saveRecordDate');
+    const notesEl = document.getElementById('saveRecordNotes');
+    if (nameEl) nameEl.value = rec.name;
+    if (dateEl) dateEl.value = rec.date;
+    if (notesEl) notesEl.value = rec.notes;
+  }
+
+  persistSavedRecords();
+  closeModal('editSavedModal');
+  recalculateAndRender();
+  showToast(t('updatedSuccessMsg', rec.name), 's');
+}
+
+function deleteSavedRecord(id) {
+  const rec = savedRecords.find(r => r.id === id);
+  if (!rec) return;
+  if (!confirm(t('deleteRecordConfirm', rec.name))) return;
+  savedRecords = savedRecords.filter(r => r.id !== id);
+  selectedDailyIds.delete(id);
+  if (activeSavedId === id) activeSavedId = null;
+  persistSavedRecords();
+  recalculateAndRender();
+  showToast(t('deletedRecordMsg'), 'i');
+}
+
+function exportSavedBackupJSON() {
+  const payload = {
+    version: 2,
+    exportedAt: new Date().toISOString(),
+    carryoverEnabled,
+    records: savedRecords,
+    overallSaves
+  };
+  const blob = new Blob([JSON.stringify(payload, null, 2)], { type: 'application/json;charset=utf-8' });
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement('a');
+  a.href = url;
+  a.download = `VegBudget_Backup_${getTodayISO()}.json`;
+  document.body.appendChild(a);
+  a.click();
+  document.body.removeChild(a);
+  URL.revokeObjectURL(url);
+}
+
+function importSavedBackupJSON(inputEl) {
+  const file = inputEl.files && inputEl.files[0];
+  if (!file) return;
+  const reader = new FileReader();
+  reader.onload = e => {
+    try {
+      const data = JSON.parse(e.target.result);
+      const list = Array.isArray(data) ? data : (Array.isArray(data.records) ? data.records : []);
+      const ovList = Array.isArray(data?.overallSaves) ? data.overallSaves : [];
+      let added = 0;
+      const existingIds = new Set(savedRecords.map(r => r.id));
+      list.forEach(item => {
+        if (item && item.name && item.date && !existingIds.has(item.id)) {
+          savedRecords.push(item);
+          existingIds.add(item.id);
+          added++;
+        }
+      });
+      const existingOvIds = new Set(overallSaves.map(o => o.id));
+      ovList.forEach(ov => {
+        if (ov && ov.id && !existingOvIds.has(ov.id)) {
+          overallSaves.push(ov);
+          existingOvIds.add(ov.id);
+          added++;
+        }
+      });
+      persistSavedRecords();
+      recalculateAndRender();
+      showToast(t('backupImportedMsg', added), 's');
+    } catch (err) {
+      showToast(t('exportFailed', err.message), 'e');
+    }
+    inputEl.value = '';
+  };
+  reader.readAsText(file);
+}
+
+function shiftCalendarMonth(delta) {
+  calViewMonth += delta;
+  if (calViewMonth < 1) {
+    calViewMonth = 12;
+    calViewYear -= 1;
+  } else if (calViewMonth > 12) {
+    calViewMonth = 1;
+    calViewYear += 1;
+  }
+  renderCalendarGrid();
+}
+
+function jumpCalendarToday() {
+  const now = new Date();
+  calViewYear = now.getFullYear();
+  calViewMonth = now.getMonth() + 1;
+  const todayISO = getTodayISO();
+  selectCalendarDate(todayISO);
+}
+
+function selectCalendarDate(isoDate) {
+  calSelectedDateISO = isoDate;
+  calFilterDateISO = isoDate;
+  const dateEl = document.getElementById('saveRecordDate');
+  if (dateEl) dateEl.value = isoDate;
+  renderCalendarTab();
+}
+
+function clearCalendarDateFilter() {
+  calFilterDateISO = '';
+  renderCalendarTab();
+}
+
+function switchCalInspectorSubTab(subTab) {
+  calInspectorSubTab = subTab;
+  renderCalendarInspector();
+}
+
+function switchHistoryView(viewName) {
+  activeHistoryView = viewName;
+  ['daily', 'weekly', 'monthly', 'overall'].forEach(v => {
+    const btn = document.getElementById(`histSubBtn-${v}`);
+    const panel = document.getElementById(`histView-${v}`);
+    if (btn) btn.classList.toggle('active', v === viewName);
+    if (panel) panel.style.display = v === viewName ? 'block' : 'none';
+  });
+  const selBar = document.getElementById('historySelectionActions');
+  if (selBar) selBar.style.display = viewName === 'overall' ? 'none' : 'flex';
+  renderOverallCalcCard();
+}
+
+function renderCalendarTab() {
+  updateLocalFolderUI();
+  populateSaveScopeDropdown();
+  renderCalendarGrid();
+  renderCalendarInspector();
+  renderSavedHistoryTables();
+  renderOverallCalcCard();
+}
+
+function renderCalendarGrid() {
+  const grid = document.getElementById('calendarGrid');
+  const titleEl = document.getElementById('calMonthTitle');
+  if (!grid || !titleEl) return;
+
+  const monthNames = ['January', 'February', 'March', 'April', 'May', 'June',
+    'July', 'August', 'September', 'October', 'November', 'December'];
+  titleEl.textContent = `${monthNames[calViewMonth - 1]} ${calViewYear}`;
+
+  const weekdays = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
+  const cells = weekdays.map(w => `<div class="cal-weekday-head">${w}</div>`);
+
+  const rollups = computeHistoryRollups(savedRecords, carryoverEnabled);
+  const byDate = {};
+  rollups.dailyRecords.forEach(r => {
+    const d = r.date || '';
+    if (!d) return;
+    if (!byDate[d]) byDate[d] = [];
+    byDate[d].push(r);
+  });
+
+  const firstDow = new Date(calViewYear, calViewMonth - 1, 1).getDay();
+  const daysInMonth = new Date(calViewYear, calViewMonth, 0).getDate();
+  const todayISO = getTodayISO();
+
+  for (let i = 0; i < firstDow; i++) {
+    cells.push('<div class="cal-day-cell empty"></div>');
+  }
+
+  for (let dayNum = 1; dayNum <= daysInMonth; dayNum++) {
+    const iso = `${calViewYear}-${pad2(calViewMonth)}-${pad2(dayNum)}`;
+    const recs = byDate[iso] || [];
+    const classes = ['cal-day-cell'];
+    if (recs.length > 0) classes.push('has-saved');
+    if (iso === todayISO) classes.push('today');
+    if (iso === calSelectedDateISO) classes.push('selected');
+
+    let pillHtml = '';
+    if (recs.length > 0) {
+      const lastRec = recs[recs.length - 1];
+      const shownBal = carryoverEnabled ? lastRec.finalBudget : recs.reduce((s, r) => s + (parseFloat(r.totals?.balance) || 0), 0);
+      const cls = shownBal >= 0 ? 'pos' : 'neg';
+      pillHtml = `<div class="cal-day-pill ${cls}">${t('savedRecordCount', recs.length)} • ₹${Math.round(shownBal).toLocaleString('en-IN')}</div>`;
+    }
+
+    cells.push(`
+      <div class="${classes.join(' ')}" onclick="selectCalendarDate('${iso}')">
+        <div class="cal-day-top"><span class="cal-day-num">${dayNum}</span></div>
+        ${pillHtml}
+      </div>
+    `);
+  }
+
+  grid.innerHTML = cells.join('');
+}
+
+function renderCalendarInspector() {
+  const box = document.getElementById('calendarDayInspector');
+  if (!box) return;
+  const targetISO = calSelectedDateISO || getTodayISO();
+  const displayDate = isoToDisplayDate(targetISO);
+  const lang = getLang();
+
+  const rollups = computeHistoryRollups(savedRecords, carryoverEnabled);
+  const recs = rollups.dailyRecords.filter(r => r.date === targetISO);
+
+  if (recs.length === 0) {
+    box.innerHTML = `
+      <div class="cal-inspector-head">
+        <strong><i class="fas fa-calendar-day"></i> ${t('calInspectorTitle', displayDate)}</strong>
+      </div>
+      <p class="sub-text" style="margin:0;">${t('calInspectorEmpty', displayDate)}</p>
+    `;
+    return;
+  }
+
+  const opening = recs[0].openingCarryover || 0;
+  const given = recs.reduce((s, r) => s + (parseFloat(r.totals?.given) || 0), 0);
+  const available = Math.round((opening + given) * 100) / 100;
+  const spent = recs.reduce((s, r) => s + (parseFloat(r.totals?.spent) || 0), 0);
+  const finalBal = carryoverEnabled
+    ? recs[recs.length - 1].finalBudget
+    : Math.round((given - spent) * 100) / 100;
+
+  const allItems = [];
+  const allDays = [];
+  const allStocks = [];
+  recs.forEach(r => {
+    (r.days || []).forEach(d => {
+      allDays.push({ recName: r.name, ...d });
+      (d.items || []).forEach(it => allItems.push({ recName: r.name, dayName: getDayDisplayName(d, lang), ...it }));
+    });
+    Object.values(r.stockData || {}).forEach(st => allStocks.push({ recName: r.name, ...st }));
+  });
+
+  let detailHtml = '';
+  if (calInspectorSubTab === 'transactions') {
+    detailHtml = allItems.length === 0
+      ? `<p class="sub-text">${t('noItems')}</p>`
+      : `<div class="table-wrap"><table class="data-table"><thead><tr>
+          <th>${t('thSNo')}</th><th>${t('colSavedName')}</th><th>${t('thItem')}</th>
+          <th>${t('thQty')}</th><th>${t('thUnit')}</th><th>${t('thUnitPrice')}</th><th>${t('thPrice')}</th>
+        </tr></thead><tbody>${allItems.map((it, idx) => `
+          <tr>
+            <td>${idx + 1}</td>
+            <td><span class="tag-badge">${escapeHtml(it.recName)}</span></td>
+            <td><strong>${escapeHtml(lang === 'en' ? (it.englishName || it.name) : it.name)}</strong></td>
+            <td>${it.qty}</td>
+            <td>${escapeHtml(getUnitDisplay(it.unit, lang))}</td>
+            <td>₹${(parseFloat(it.unitPrice) || 0).toFixed(2)}</td>
+            <td><strong>₹${(parseFloat(it.price) || 0).toLocaleString('en-IN')}</strong></td>
+          </tr>`).join('')}</tbody></table></div>`;
+  } else if (calInspectorSubTab === 'stocks') {
+    detailHtml = allStocks.length === 0
+      ? `<p class="sub-text">${t('noItems')}</p>`
+      : `<div class="table-wrap"><table class="data-table"><thead><tr>
+          <th>${t('colSavedName')}</th><th>${t('colVegetable')}</th><th>${t('colTotalBought')}</th>
+          <th>${t('colConsumedToday')}</th><th>${t('colRemaining')}</th><th>${t('colNeedToBuy')}</th><th>${t('colStockStatus')}</th>
+        </tr></thead><tbody>${allStocks.map(st => `
+          <tr>
+            <td><span class="tag-badge">${escapeHtml(st.recName)}</span></td>
+            <td><strong>${escapeHtml(lang === 'en' ? (st.englishName || st.name) : st.name)}</strong></td>
+            <td>${st.totalBought} ${escapeHtml(getUnitDisplay(st.unit, lang))}</td>
+            <td>${st.consumed} ${escapeHtml(getUnitDisplay(st.unit, lang))}</td>
+            <td><strong>${st.remaining} ${escapeHtml(getUnitDisplay(st.unit, lang))}</strong></td>
+            <td>${st.needToBuy > 0 ? `${st.needToBuy} ${escapeHtml(getUnitDisplay(st.unit, lang))}` : '0'}</td>
+            <td><span class="status-pill ${st.status === 'ok' ? 'match' : 'diff'}">${(st.status || 'ok').toUpperCase()}</span></td>
+          </tr>`).join('')}</tbody></table></div>`;
+  } else {
+    detailHtml = `<div class="table-wrap"><table class="data-table"><thead><tr>
+      <th>${t('colSavedName')}</th><th>${t('colCarryoverIn')}</th><th>${t('given')}</th>
+      <th>${t('colAvailableBudget')}</th><th>${t('spent')}</th><th>${t('colCarryoverOut')}</th><th>${t('thActions')}</th>
+    </tr></thead><tbody>${recs.map(r => `
+      <tr>
+        <td><strong>${escapeHtml(r.name)}</strong>${r.notes ? `<div class="sub-text">${escapeHtml(r.notes)}</div>` : ''}</td>
+        <td>${carryoverEnabled ? `₹${r.openingCarryover.toLocaleString('en-IN')}` : '—'}</td>
+        <td>₹${(r.totals?.given || 0).toLocaleString('en-IN')}</td>
+        <td><strong>₹${r.availableBudget.toLocaleString('en-IN')}</strong></td>
+        <td><strong>₹${(r.totals?.spent || 0).toLocaleString('en-IN')}</strong></td>
+        <td style="color:${r.finalBudget >= 0 ? 'var(--primary)' : 'var(--danger)'}; font-weight:700;">₹${r.finalBudget.toLocaleString('en-IN')}</td>
+        <td><button class="btn btn-xs btn-primary" onclick="openSavedRecord('${r.id}')"><i class="fas fa-folder-open"></i> ${t('btnOpenRecord')}</button></td>
+      </tr>`).join('')}</tbody></table></div>`;
+  }
+
+  box.innerHTML = `
+    <div class="cal-inspector-head">
+      <strong><i class="fas fa-calendar-day"></i> ${t('calInspectorTitle', displayDate)} (${recs.length})</strong>
+      <div style="display:flex; gap:0.4rem; flex-wrap:wrap;">
+        ${recs.map(r => `<button class="btn btn-xs btn-primary" onclick="openSavedRecord('${r.id}')">
+          <i class="fas fa-folder-open"></i> ${t('btnOpenRecord')}: ${escapeHtml(r.name)}
+        </button>`).join('')}
+      </div>
+    </div>
+    <div class="cal-inspector-metrics">
+      <div class="cal-metric-pill"><span class="lbl">${t('colCarryoverIn')}</span><span class="val" style="color:var(--blue);">${carryoverEnabled ? `₹${opening.toLocaleString('en-IN')}` : '—'}</span></div>
+      <div class="cal-metric-pill"><span class="lbl">${t('given')}</span><span class="val">₹${given.toLocaleString('en-IN')}</span></div>
+      <div class="cal-metric-pill"><span class="lbl">${t('colAvailableBudget')}</span><span class="val">₹${available.toLocaleString('en-IN')}</span></div>
+      <div class="cal-metric-pill"><span class="lbl">${t('spent')}</span><span class="val">₹${spent.toLocaleString('en-IN')}</span></div>
+      <div class="cal-metric-pill"><span class="lbl">${t('colCarryoverOut')}</span><span class="val" style="color:${finalBal >= 0 ? 'var(--primary)' : 'var(--danger)'};">₹${finalBal.toLocaleString('en-IN')}</span></div>
+    </div>
+    <div class="mini-tabs">
+      <button class="mini-tab-btn ${calInspectorSubTab === 'transactions' ? 'active' : ''}" onclick="switchCalInspectorSubTab('transactions')">
+        <i class="fas fa-list"></i> ${t('calInspectorTransactions', allItems.length)}
+      </button>
+      <button class="mini-tab-btn ${calInspectorSubTab === 'stocks' ? 'active' : ''}" onclick="switchCalInspectorSubTab('stocks')">
+        <i class="fas fa-boxes-stacked"></i> ${t('calInspectorStocks', allStocks.length)}
+      </button>
+      <button class="mini-tab-btn ${calInspectorSubTab === 'expenditure' ? 'active' : ''}" onclick="switchCalInspectorSubTab('expenditure')">
+        <i class="fas fa-wallet"></i> ${t('calInspectorExpenditure')}
+      </button>
+    </div>
+    ${detailHtml}
+  `;
+}
+
+function toggleSelectDaily(id, checked) {
+  if (checked) selectedDailyIds.add(id);
+  else selectedDailyIds.delete(id);
+  renderOverallCalcCard();
+}
+
+function toggleSelectWeek(weekKey, checked) {
+  if (checked) selectedWeekKeys.add(weekKey);
+  else selectedWeekKeys.delete(weekKey);
+  renderOverallCalcCard();
+}
+
+function toggleSelectMonth(monthKey, checked) {
+  if (checked) selectedMonthKeys.add(monthKey);
+  else selectedMonthKeys.delete(monthKey);
+  renderOverallCalcCard();
+}
+
+function selectAllInActiveHistory(checked) {
+  const rollups = computeHistoryRollups(savedRecords, carryoverEnabled);
+  if (activeHistoryView === 'daily') {
+    const displayed = calFilterDateISO
+      ? rollups.dailyRecords.filter(r => r.date === calFilterDateISO)
+      : rollups.dailyRecords;
+    displayed.forEach(r => {
+      if (checked) selectedDailyIds.add(r.id);
+      else selectedDailyIds.delete(r.id);
+    });
+  } else if (activeHistoryView === 'weekly') {
+    rollups.weeklyRollups.forEach(w => {
+      if (checked) selectedWeekKeys.add(w.weekKey);
+      else selectedWeekKeys.delete(w.weekKey);
+    });
+  } else if (activeHistoryView === 'monthly') {
+    rollups.monthlyRollups.forEach(m => {
+      if (checked) selectedMonthKeys.add(m.monthKey);
+      else selectedMonthKeys.delete(m.monthKey);
+    });
+  }
+  renderSavedHistoryTables();
+  renderOverallCalcCard();
+}
+
+function getSelectedRecordsForOverall() {
+  const rollups = computeHistoryRollups(savedRecords, carryoverEnabled);
+  if (activeHistoryView === 'weekly') {
+    const ids = new Set();
+    rollups.weeklyRollups.forEach(w => {
+      if (selectedWeekKeys.has(w.weekKey)) (w.recordIds || []).forEach(id => ids.add(id));
+    });
+    return { periodType: 'weekly', records: rollups.dailyRecords.filter(r => ids.has(r.id)), periodCount: selectedWeekKeys.size };
+  }
+  if (activeHistoryView === 'monthly') {
+    const ids = new Set();
+    rollups.monthlyRollups.forEach(m => {
+      if (selectedMonthKeys.has(m.monthKey)) (m.recordIds || []).forEach(id => ids.add(id));
+    });
+    return { periodType: 'monthly', records: rollups.dailyRecords.filter(r => ids.has(r.id)), periodCount: selectedMonthKeys.size };
+  }
+  return { periodType: 'daily', records: rollups.dailyRecords.filter(r => selectedDailyIds.has(r.id)), periodCount: selectedDailyIds.size };
+}
+
+function switchOverallPreviewSubTab(subTab) {
+  overallPreviewSubTab = subTab;
+  renderOverallCalcCard();
+}
+
+function renderOverallCalcCard() {
+  const body = document.getElementById('overallCalcBody');
+  const badge = document.getElementById('overallSelectedBadge');
+  if (!body) return;
+
+  const { periodType, records } = getSelectedRecordsForOverall();
+  const calc = computeOverallCalculation(records, carryoverEnabled);
+  if (badge) {
+    badge.textContent = t('overallSelectedBadge', calc.recordsCount, periodType.toUpperCase());
+  }
+
+  if (calc.recordsCount === 0) {
+    body.innerHTML = `<p class="sub-text" style="margin:0;">${t('overallNoneSelected')}</p>`;
+    return;
+  }
+
+  const lang = getLang();
+  const itemsHtml = calc.items.length === 0
+    ? `<p class="sub-text">${t('noItems')}</p>`
+    : `<div class="table-wrap"><table class="data-table"><thead><tr>
+        <th>${t('thSNo')}</th><th>${t('colVegetable')}</th><th>${t('colTotalBought')}</th>
+        <th>${t('thPrice')}</th><th>${t('colUnitRate')}</th><th>${t('colTimesBought')}</th><th>${t('colBudgetShare')}</th>
+      </tr></thead><tbody>${calc.items.map((it, idx) => `
+        <tr>
+          <td>${idx + 1}</td>
+          <td><strong>${escapeHtml(lang === 'en' ? (it.englishName || it.name) : it.name)}</strong></td>
+          <td>${it.totalQty} ${escapeHtml(getUnitDisplay(it.unit, lang))}</td>
+          <td><strong>₹${it.totalCost.toLocaleString('en-IN')}</strong></td>
+          <td>₹${it.avgRate.toFixed(2)}</td>
+          <td>${it.purchaseCount}</td>
+          <td>${it.sharePct}%</td>
+        </tr>`).join('')}</tbody></table></div>`;
+
+  const stockHtml = calc.stocks.length === 0
+    ? `<p class="sub-text">${t('noItems')}</p>`
+    : `<div class="table-wrap"><table class="data-table"><thead><tr>
+        <th>${t('thSNo')}</th><th>${t('colVegetable')}</th><th>${t('colTotalBought')}</th>
+        <th>${t('colConsumedToday')}</th><th>${t('colRemaining')}</th><th>${t('colNeedToBuy')}</th><th>${t('colEstCost')}</th>
+      </tr></thead><tbody>${calc.stocks.map((st, idx) => `
+        <tr>
+          <td>${idx + 1}</td>
+          <td><strong>${escapeHtml(lang === 'en' ? (st.englishName || st.name) : st.name)}</strong></td>
+          <td>${st.totalBought} ${escapeHtml(getUnitDisplay(st.unit, lang))}</td>
+          <td>${st.consumed} ${escapeHtml(getUnitDisplay(st.unit, lang))}</td>
+          <td><strong>${st.remaining} ${escapeHtml(getUnitDisplay(st.unit, lang))}</strong></td>
+          <td>${st.needToBuy} ${escapeHtml(getUnitDisplay(st.unit, lang))}</td>
+          <td>₹${st.restockCost.toLocaleString('en-IN')}</td>
+        </tr>`).join('')}</tbody></table></div>`;
+
+  body.innerHTML = `
+    <div class="cal-inspector-metrics">
+      <div class="cal-metric-pill"><span class="lbl">${t('colDateRange')}</span><span class="val" style="font-size:0.86rem;">${escapeHtml(calc.dateRange)}</span></div>
+      <div class="cal-metric-pill"><span class="lbl">${t('colCarryoverIn')}</span><span class="val" style="color:var(--blue);">${carryoverEnabled ? `₹${calc.openingCarryover.toLocaleString('en-IN')}` : '—'}</span></div>
+      <div class="cal-metric-pill"><span class="lbl">${t('given')}</span><span class="val">₹${calc.totalGiven.toLocaleString('en-IN')}</span></div>
+      <div class="cal-metric-pill"><span class="lbl">${t('colAvailableBudget')}</span><span class="val">₹${calc.totalAvailable.toLocaleString('en-IN')}</span></div>
+      <div class="cal-metric-pill"><span class="lbl">${t('spent')}</span><span class="val">₹${calc.totalSpent.toLocaleString('en-IN')}</span></div>
+      <div class="cal-metric-pill"><span class="lbl">${t('colCarryoverOut')}</span><span class="val" style="color:${calc.finalBalance >= 0 ? 'var(--primary)' : 'var(--danger)'};">₹${calc.finalBalance.toLocaleString('en-IN')}</span></div>
+    </div>
+
+    <div class="overall-save-row">
+      <div class="form-group" style="flex:1; min-width:220px; margin:0;">
+        <label data-t="overallSaveNameLabel">${t('overallSaveNameLabel')}</label>
+        <input type="text" id="overallSaveName" class="form-control" placeholder="${escapeHtml(t('overallSaveNamePlaceholder'))}">
+      </div>
+      <div class="form-group" style="flex:1; min-width:180px; margin:0;">
+        <label data-t="saveRecordNotesLabel">${t('saveRecordNotesLabel')}</label>
+        <input type="text" id="overallSaveNotes" class="form-control" placeholder="${escapeHtml(t('saveRecordNotesPlaceholder'))}">
+      </div>
+      <button class="btn btn-primary" onclick="saveOverallCalculation()">
+        <i class="fas fa-floppy-disk"></i> ${t('btnSaveOverall')}
+      </button>
+      <button class="btn btn-outline" onclick="exportSelectedOverallExcel()">
+        <i class="fas fa-file-excel"></i> ${t('btnExportOverallExcel')}
+      </button>
+    </div>
+
+    <div class="mini-tabs">
+      <button class="mini-tab-btn ${overallPreviewSubTab === 'items' ? 'active' : ''}" onclick="switchOverallPreviewSubTab('items')">
+        <i class="fas fa-carrot"></i> ${t('overallItemsTab', calc.items.length)}
+      </button>
+      <button class="mini-tab-btn ${overallPreviewSubTab === 'stocks' ? 'active' : ''}" onclick="switchOverallPreviewSubTab('stocks')">
+        <i class="fas fa-warehouse"></i> ${t('overallStockTab', calc.stocks.length)}
+      </button>
+    </div>
+    ${overallPreviewSubTab === 'stocks' ? stockHtml : itemsHtml}
+  `;
+}
+
+function saveOverallCalculation() {
+  const { periodType, records } = getSelectedRecordsForOverall();
+  const calc = computeOverallCalculation(records, carryoverEnabled);
+  if (calc.recordsCount === 0) {
+    showToast(t('overallNoneSelected'), 'e');
+    return;
+  }
+  const nameEl = document.getElementById('overallSaveName');
+  const notesEl = document.getElementById('overallSaveNotes');
+  const defaultTitle = `${periodType.toUpperCase()} Overall (${calc.dateRange})`;
+  const name = (nameEl && nameEl.value.trim()) ? nameEl.value.trim() : defaultTitle;
+  const notes = notesEl ? notesEl.value.trim() : '';
+
+  const entry = {
+    id: 'ovr_' + Date.now().toString(36) + '_' + Math.random().toString(36).slice(2, 6),
+    name,
+    notes,
+    periodType,
+    recordIds: records.map(r => r.id),
+    carryoverEnabled,
+    ...calc,
+    createdAt: new Date().toISOString()
+  };
+  overallSaves.unshift(entry);
+  if (nameEl) nameEl.value = '';
+  if (notesEl) notesEl.value = '';
+  persistSavedRecords();
+  renderSavedOverallTable();
+  switchHistoryView('overall');
+  showToast(t('overallSavedSuccess', entry.name), 's');
+}
+
+function exportOverallSummaryToExcel(summaryObj) {
+  if (typeof XLSX === 'undefined') {
+    showToast(t('exportFailed', 'XLSX library not loaded'), 'e');
+    return;
+  }
+  const wb = XLSX.utils.book_new();
+  const summarySheet = [{
+    'Name': summaryObj.name,
+    'Type': summaryObj.periodType,
+    'Date Range': summaryObj.dateRange,
+    'Records Count': summaryObj.recordsCount,
+    'Days Count': summaryObj.daysCount,
+    'Opening Carryover (₹)': summaryObj.openingCarryover,
+    'Total Given (₹)': summaryObj.totalGiven,
+    'Total Available (₹)': summaryObj.totalAvailable,
+    'Total Spent (₹)': summaryObj.totalSpent,
+    'Period Net (₹)': summaryObj.periodNet,
+    'Final Balance (₹)': summaryObj.finalBalance
+  }];
+  XLSX.utils.book_append_sheet(wb, XLSX.utils.json_to_sheet(summarySheet), 'Overall_Summary');
+
+  const itemRows = (summaryObj.items || []).map(it => ({
+    'Vegetable (ತರಕಾರಿ)': it.name,
+    'English Name': it.englishName,
+    'Total Qty': it.totalQty,
+    'Unit': it.unit,
+    'Total Spend (₹)': it.totalCost,
+    'Avg Rate (₹)': it.avgRate,
+    'Times Bought': it.purchaseCount,
+    '% Share': `${it.sharePct}%`
+  }));
+  XLSX.utils.book_append_sheet(wb, XLSX.utils.json_to_sheet(itemRows), 'Calculated_Items');
+
+  const stockRows = (summaryObj.stocks || []).map(st => ({
+    'Vegetable (ತರಕಾರಿ)': st.name,
+    'English Name': st.englishName,
+    'Unit': st.unit,
+    'Total Bought': st.totalBought,
+    'Consumed': st.consumed,
+    'Remaining': st.remaining,
+    'Min Level': st.minStock,
+    'Need to Buy': st.needToBuy,
+    'Restock Cost (₹)': st.restockCost
+  }));
+  XLSX.utils.book_append_sheet(wb, XLSX.utils.json_to_sheet(stockRows), 'Combined_Stocks');
+
+  const safeName = String(summaryObj.name || 'Overall').replace(/[^a-zA-Z0-9_-]/g, '_').slice(0, 32);
+  XLSX.writeFile(wb, `VegBudget_${safeName}_${getTodayISO()}.xlsx`);
+  showToast(t('exportSuccessExcel'), 's');
+}
+
+function exportSelectedOverallExcel() {
+  const { periodType, records } = getSelectedRecordsForOverall();
+  const calc = computeOverallCalculation(records, carryoverEnabled);
+  if (calc.recordsCount === 0) {
+    showToast(t('overallNoneSelected'), 'e');
+    return;
+  }
+  const nameEl = document.getElementById('overallSaveName');
+  const name = (nameEl && nameEl.value.trim()) ? nameEl.value.trim() : `${periodType}_Overall`;
+  exportOverallSummaryToExcel({ name, periodType, ...calc });
+}
+
+function exportSavedOverallExcel(id) {
+  const ov = overallSaves.find(o => o.id === id);
+  if (!ov) return;
+  exportOverallSummaryToExcel(ov);
+}
+
+function viewOverallSummary(id) {
+  const ov = overallSaves.find(o => o.id === id);
+  if (!ov) return;
+  const lang = getLang();
+  document.getElementById('overallDetailTitle').textContent = `${ov.name} (${ov.dateRange})`;
+  document.getElementById('overallDetailBody').innerHTML = `
+    <div class="cal-inspector-metrics">
+      <div class="cal-metric-pill"><span class="lbl">${t('colPeriodType')}</span><span class="val">${escapeHtml((ov.periodType || 'overall').toUpperCase())}</span></div>
+      <div class="cal-metric-pill"><span class="lbl">${t('colCarryoverIn')}</span><span class="val" style="color:var(--blue);">₹${(ov.openingCarryover || 0).toLocaleString('en-IN')}</span></div>
+      <div class="cal-metric-pill"><span class="lbl">${t('given')}</span><span class="val">₹${(ov.totalGiven || 0).toLocaleString('en-IN')}</span></div>
+      <div class="cal-metric-pill"><span class="lbl">${t('colAvailableBudget')}</span><span class="val">₹${(ov.totalAvailable || 0).toLocaleString('en-IN')}</span></div>
+      <div class="cal-metric-pill"><span class="lbl">${t('spent')}</span><span class="val">₹${(ov.totalSpent || 0).toLocaleString('en-IN')}</span></div>
+      <div class="cal-metric-pill"><span class="lbl">${t('colCarryoverOut')}</span><span class="val" style="color:var(--primary);">₹${(ov.finalBalance || 0).toLocaleString('en-IN')}</span></div>
+    </div>
+    ${ov.notes ? `<p class="sub-text">${escapeHtml(ov.notes)}</p>` : ''}
+    <h4 style="margin:0.75rem 0 0.4rem;">${t('overallItemsTab', (ov.items || []).length)}</h4>
+    <div class="table-wrap"><table class="data-table"><thead><tr>
+      <th>${t('thSNo')}</th><th>${t('colVegetable')}</th><th>${t('colTotalBought')}</th>
+      <th>${t('thPrice')}</th><th>${t('colUnitRate')}</th><th>${t('colBudgetShare')}</th>
+    </tr></thead><tbody>${(ov.items || []).map((it, i) => `
+      <tr>
+        <td>${i + 1}</td>
+        <td><strong>${escapeHtml(lang === 'en' ? (it.englishName || it.name) : it.name)}</strong></td>
+        <td>${it.totalQty} ${escapeHtml(getUnitDisplay(it.unit, lang))}</td>
+        <td><strong>₹${(it.totalCost || 0).toLocaleString('en-IN')}</strong></td>
+        <td>₹${(it.avgRate || 0).toFixed(2)}</td>
+        <td>${it.sharePct || 0}%</td>
+      </tr>`).join('')}</tbody></table></div>
+  `;
+  document.getElementById('overallDetailModal').style.display = 'flex';
+}
+
+function deleteOverallSummary(id) {
+  const ov = overallSaves.find(o => o.id === id);
+  if (!ov) return;
+  if (!confirm(t('deleteOverallConfirm', ov.name))) return;
+  overallSaves = overallSaves.filter(o => o.id !== id);
+  persistSavedRecords();
+  renderSavedOverallTable();
+  showToast(t('deletedOverallMsg'), 'i');
+}
+
+function renderSavedOverallTable() {
+  const ovBody = document.getElementById('savedOverallTableBody');
+  if (!ovBody) return;
+  if (overallSaves.length === 0) {
+    ovBody.innerHTML = `<tr><td colspan="10" style="text-align:center; padding:1.8rem; color:var(--text-muted);">${t('noOverallSaved')}</td></tr>`;
+    return;
+  }
+  ovBody.innerHTML = overallSaves.map(ov => `
+    <tr>
+      <td>
+        <strong>${escapeHtml(ov.name)}</strong>
+        ${ov.notes ? `<div class="sub-text">${escapeHtml(ov.notes)}</div>` : ''}
+      </td>
+      <td><span class="tag-badge">${escapeHtml((ov.periodType || 'overall').toUpperCase())}</span></td>
+      <td>${escapeHtml(ov.dateRange || '')}</td>
+      <td>${ov.recordsCount || 0} / ${(ov.items || []).length} ${t('items')}</td>
+      <td style="color:${(ov.openingCarryover || 0) >= 0 ? 'var(--blue)' : 'var(--danger)'};">₹${(ov.openingCarryover || 0).toLocaleString('en-IN')}</td>
+      <td>₹${(ov.totalGiven || 0).toLocaleString('en-IN')}</td>
+      <td><strong>₹${(ov.totalAvailable || 0).toLocaleString('en-IN')}</strong></td>
+      <td><strong>₹${(ov.totalSpent || 0).toLocaleString('en-IN')}</strong></td>
+      <td style="color:${(ov.finalBalance || 0) >= 0 ? 'var(--primary)' : 'var(--danger)'}; font-weight:700;">₹${(ov.finalBalance || 0).toLocaleString('en-IN')}</td>
+      <td>
+        <div class="action-cell">
+          <button class="btn btn-xs btn-primary" onclick="viewOverallSummary('${ov.id}')">
+            <i class="fas fa-eye"></i> ${t('btnViewOverall')}
+          </button>
+          <button class="icon-btn" onclick="exportSavedOverallExcel('${ov.id}')" title="${t('exportExcel')}">
+            <i class="fas fa-file-excel"></i>
+          </button>
+          <button class="icon-btn del" onclick="deleteOverallSummary('${ov.id}')" title="${t('btnDelete')}">
+            <i class="fas fa-trash"></i>
+          </button>
+        </div>
+      </td>
+    </tr>
+  `).join('');
+}
+
+function renderSavedHistoryTables() {
+  const rollups = computeHistoryRollups(savedRecords, carryoverEnabled);
+  const { dailyRecords, weeklyRollups, monthlyRollups } = rollups;
+
+  // Top 3 Final Budget Summary Cards (Day / Week / Month)
+  const latestDay = dailyRecords[dailyRecords.length - 1];
+  const latestWeek = weeklyRollups[weeklyRollups.length - 1];
+  const latestMonth = monthlyRollups[monthlyRollups.length - 1];
+
+  document.getElementById('histDayFinalVal').textContent = latestDay ? `₹${latestDay.finalBudget.toLocaleString('en-IN')}` : '₹0';
+  document.getElementById('histDayFinalSub').textContent = latestDay ? `${latestDay.name} (${latestDay.displayDate})` : t('dateNone');
+
+  document.getElementById('histWeekFinalVal').textContent = latestWeek ? `₹${latestWeek.finalBudget.toLocaleString('en-IN')}` : '₹0';
+  document.getElementById('histWeekFinalSub').textContent = latestWeek ? latestWeek.label : t('dateNone');
+
+  document.getElementById('histMonthFinalVal').textContent = latestMonth ? `₹${latestMonth.finalBudget.toLocaleString('en-IN')}` : '₹0';
+  document.getElementById('histMonthFinalSub').textContent = latestMonth ? latestMonth.label : t('dateNone');
+
+  const filterBadge = document.getElementById('calDateFilterBadge');
+  const showAllBtn = document.getElementById('btnShowAllDates');
+  let displayedDaily = dailyRecords;
+  if (calFilterDateISO) {
+    displayedDaily = dailyRecords.filter(r => r.date === calFilterDateISO);
+    if (filterBadge) {
+      filterBadge.style.display = 'inline-block';
+      filterBadge.textContent = t('calSelectedDateBadge', isoToDisplayDate(calFilterDateISO));
+    }
+    if (showAllBtn) showAllBtn.style.display = 'inline-flex';
+  } else {
+    if (filterBadge) filterBadge.style.display = 'none';
+    if (showAllBtn) showAllBtn.style.display = 'none';
+  }
+
+  // Daily Saved Table
+  const dailyBody = document.getElementById('savedDailyTableBody');
+  if (displayedDaily.length === 0) {
+    const emptyMsg = calFilterDateISO ? t('noSavedForDate', isoToDisplayDate(calFilterDateISO)) : t('noSavedRecords');
+    dailyBody.innerHTML = `<tr><td colspan="10" style="text-align:center; padding:1.8rem; color:var(--text-muted);">${emptyMsg}</td></tr>`;
+  } else {
+    dailyBody.innerHTML = displayedDaily.map(r => `
+      <tr>
+        <td><input type="checkbox" ${selectedDailyIds.has(r.id) ? 'checked' : ''} onchange="toggleSelectDaily('${r.id}', this.checked)"></td>
+        <td><span class="tag-badge" style="background:var(--blue-light); color:var(--blue);">${escapeHtml(r.displayDate || isoToDisplayDate(r.date))}</span></td>
+        <td>
+          <strong>${escapeHtml(r.name)}</strong>
+          ${r.notes ? `<div class="sub-text">${escapeHtml(r.notes)}</div>` : ''}
+        </td>
+        <td>${(r.days || []).length} ${t('day')} / ${r.totals?.itemsCount || 0} ${t('items')}</td>
+        <td style="color:${r.openingCarryover >= 0 ? 'var(--blue)' : 'var(--danger)'};">${carryoverEnabled ? `₹${r.openingCarryover.toLocaleString('en-IN')}` : '—'}</td>
+        <td>₹${(r.totals?.given || 0).toLocaleString('en-IN')}</td>
+        <td><strong>₹${r.availableBudget.toLocaleString('en-IN')}</strong></td>
+        <td><strong>₹${(r.totals?.spent || 0).toLocaleString('en-IN')}</strong></td>
+        <td style="color:${r.finalBudget >= 0 ? 'var(--primary)' : 'var(--danger)'}; font-weight:700;">₹${r.finalBudget.toLocaleString('en-IN')}</td>
+        <td>
+          <div class="action-cell">
+            <button class="btn btn-xs btn-primary" onclick="openSavedRecord('${r.id}')" title="${t('btnOpenRecord')}">
+              <i class="fas fa-folder-open"></i> ${t('btnOpenRecord')}
+            </button>
+            <button class="icon-btn" onclick="openEditSavedModal('${r.id}')" title="${t('btnEditRecordMeta')}">
+              <i class="fas fa-pen"></i>
+            </button>
+            <button class="icon-btn del" onclick="deleteSavedRecord('${r.id}')" title="${t('btnDelete')}">
+              <i class="fas fa-trash"></i>
+            </button>
+          </div>
+        </td>
+      </tr>
+    `).join('');
+  }
+
+  // Weekly Final Table
+  const weekBody = document.getElementById('savedWeeklyTableBody');
+  if (weeklyRollups.length === 0) {
+    weekBody.innerHTML = `<tr><td colspan="9" style="text-align:center; padding:1.8rem; color:var(--text-muted);">${t('noSavedRecords')}</td></tr>`;
+  } else {
+    weekBody.innerHTML = weeklyRollups.map(w => `
+      <tr>
+        <td><input type="checkbox" ${selectedWeekKeys.has(w.weekKey) ? 'checked' : ''} onchange="toggleSelectWeek('${w.weekKey}', this.checked)"></td>
+        <td><strong>${escapeHtml(w.label)}</strong></td>
+        <td>${w.count}</td>
+        <td style="color:${w.openingCarryover >= 0 ? 'var(--blue)' : 'var(--danger)'};">${carryoverEnabled ? `₹${w.openingCarryover.toLocaleString('en-IN')}` : '—'}</td>
+        <td>₹${w.given.toLocaleString('en-IN')}</td>
+        <td><strong>₹${w.availableBudget.toLocaleString('en-IN')}</strong></td>
+        <td><strong>₹${w.spent.toLocaleString('en-IN')}</strong></td>
+        <td style="color:${w.dayNet >= 0 ? 'var(--text-mid)' : 'var(--danger)'};">₹${w.dayNet.toLocaleString('en-IN')}</td>
+        <td style="color:${w.finalBudget >= 0 ? 'var(--primary)' : 'var(--danger)'}; font-weight:700;">₹${w.finalBudget.toLocaleString('en-IN')}</td>
+      </tr>
+    `).join('');
+  }
+
+  // Monthly Final Table
+  const monthBody = document.getElementById('savedMonthlyTableBody');
+  if (monthlyRollups.length === 0) {
+    monthBody.innerHTML = `<tr><td colspan="9" style="text-align:center; padding:1.8rem; color:var(--text-muted);">${t('noSavedRecords')}</td></tr>`;
+  } else {
+    monthBody.innerHTML = monthlyRollups.map(m => `
+      <tr>
+        <td><input type="checkbox" ${selectedMonthKeys.has(m.monthKey) ? 'checked' : ''} onchange="toggleSelectMonth('${m.monthKey}', this.checked)"></td>
+        <td><strong>${escapeHtml(m.label)}</strong></td>
+        <td>${m.count}</td>
+        <td style="color:${m.openingCarryover >= 0 ? 'var(--blue)' : 'var(--danger)'};">${carryoverEnabled ? `₹${m.openingCarryover.toLocaleString('en-IN')}` : '—'}</td>
+        <td>₹${m.given.toLocaleString('en-IN')}</td>
+        <td><strong>₹${m.availableBudget.toLocaleString('en-IN')}</strong></td>
+        <td><strong>₹${m.spent.toLocaleString('en-IN')}</strong></td>
+        <td style="color:${m.dayNet >= 0 ? 'var(--text-mid)' : 'var(--danger)'};">₹${m.dayNet.toLocaleString('en-IN')}</td>
+        <td style="color:${m.finalBudget >= 0 ? 'var(--primary)' : 'var(--danger)'}; font-weight:700;">₹${m.finalBudget.toLocaleString('en-IN')}</td>
+      </tr>
+    `).join('');
+  }
+
+  renderSavedOverallTable();
+}
+
 // ==================== CLEAR ====================
 function clearInput() {
   document.getElementById('messageInput').value = '';
+  activeSavedId = null;
   deletedStockKeys = new Set();
   currentStockDateFilter = 'all';
   parsedData = {
